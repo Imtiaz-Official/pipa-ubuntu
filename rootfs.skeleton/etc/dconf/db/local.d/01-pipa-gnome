@@ -6,6 +6,7 @@ favorite-apps=['google-chrome.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome
 [org/gnome/desktop/interface]
 color-scheme='prefer-dark'
 show-battery-percentage=true
+clock-format='12h'
 
 [org/gnome/desktop/peripherals/touchpad]
 tap-to-click=true
