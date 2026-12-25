@@ -262,6 +262,7 @@ EOF
         curl
         wget
         unzip
+        xz-utils
         zstd
     )
 
