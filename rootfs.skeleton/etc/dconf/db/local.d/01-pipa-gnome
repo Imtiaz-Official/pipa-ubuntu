@@ -17,7 +17,10 @@ click-method='fingers'
 send-events='enabled'
 
 [org/gnome/desktop/a11y/applications]
-screen-keyboard-enabled=false
+screen-keyboard-enabled=true
+
+[org/gnome/desktop/wm/preferences]
+button-layout=':minimize,maximize,close'
 
 [org/gnome/mutter]
 center-new-windows=true
@@ -28,3 +31,7 @@ show-mounts=false
 
 [org/gnome/shell/extensions/screen-rotate]
 orientation-offset=1
+landscape-osk=true
+portrait-right-osk=true
+portrait-left-osk=true
+landscape-flipped-osk=true
