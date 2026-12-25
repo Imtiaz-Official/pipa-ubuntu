@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build pipa-vte-touch_1.0-2_arm64.deb
+# Build pipa-vte-touch_1.0-3_arm64.deb
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${1:-$(pwd)}"
@@ -9,7 +9,7 @@ mkdir -p "$OUT_DIR"
 OUT_DIR="$(readlink -f "$OUT_DIR")"
 
 PKG_NAME="pipa-vte-touch"
-PKG_VER="1.0-2"
+PKG_VER="1.0-3"
 PKG_ARCH="arm64"
 
 STAGE="$(mktemp -d /tmp/pipa-vte-touch.XXXXXX)"
