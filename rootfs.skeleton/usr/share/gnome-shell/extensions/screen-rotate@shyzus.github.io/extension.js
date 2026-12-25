@@ -76,11 +76,19 @@ export default class ScreenAutoRotateExtension extends Extension {
     *  Quick Toggle to be undefined for a brief moment.
     */
     this._timeoutId = setTimeout(() => {
+      if (!this._settings || !this._orientation_settings || !this._sensor_proxy) {
+        return;
+      }
+
       this._set_hide_lock_rotate(this._settings.get_boolean('hide-lock-rotate'));
 
-      if (!this._settings.get_boolean('skip-initial-rotation')) {
+      if (!this._settings.get_boolean('skip-initial-rotation') &&
+          !this._orientation_settings.get_boolean(ORIENTATION_LOCK_KEY)) {
         // Rotate once on start up to the orientation detected by the claimed accelerometer
-        this.rotate_to(this._sensor_proxy.get_accelerometer_orientation());
+        const orientation = this._sensor_proxy.get_accelerometer_orientation();
+        if (Object.prototype.hasOwnProperty.call(Orientation, orientation)) {
+          this.rotate_to(orientation);
+        }
       }
     }, 1000);
   }
@@ -223,6 +231,9 @@ export default class ScreenAutoRotateExtension extends Extension {
   }
   
   rotate_to(orientation) {
+    if (!Object.prototype.hasOwnProperty.call(Orientation, orientation)) {
+      return;
+    }
     const sensor = Orientation[orientation];
     const invert_horizontal_direction = this._settings.get_boolean('invert-horizontal-rotation-direction');
     const invert_vertical_direction = this._settings.get_boolean('invert-vertical-rotation-direction');

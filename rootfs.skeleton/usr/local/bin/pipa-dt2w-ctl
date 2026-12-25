@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Double-Tap-to-Wake (DT2W) controller for Xiaomi Pad 6 (pipa) NVT-ts-spi."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+CONF_PATH = Path("/etc/pipa-dt2w.conf")
+SPI_DRIVER_DEV = Path("/sys/bus/spi/drivers/NVT-ts-spi/spi4.0")
+SPI_BUS_DEV = Path("/sys/bus/spi/devices/spi4.0")
+
+
+def find_spi_dev() -> Path | None:
+    if SPI_DRIVER_DEV.exists():
+        return SPI_DRIVER_DEV
+    if SPI_BUS_DEV.exists():
+        return SPI_BUS_DEV
+    return None
+
+
+def double_tap_path() -> Path | None:
+    dev = find_spi_dev()
+    if dev is None:
+        return None
+    p = dev / "double_tap"
+    return p if p.exists() else None
+
+
+def wakeup_path() -> Path | None:
+    dev = find_spi_dev()
+    if dev is None:
+        return None
+    p = dev / "power" / "wakeup"
+    return p if p.exists() else None
+
+
+def read_str(path: Path | None, default: str = "") -> str:
+    if path is None:
+        return default
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return default
+
+
+def write_str(path: Path | None, value: str) -> bool:
+    if path is None:
+        return False
+    try:
+        path.write_text(f"{value}\n", encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def load_enabled(default: bool = True) -> bool:
+    if not CONF_PATH.exists():
+        return default
+    try:
+        for raw in CONF_PATH.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = (part.strip() for part in line.split("=", 1))
+            if k == "enabled":
+                return v.lower() in ("1", "on", "true", "yes", "enabled")
+    except OSError:
+        pass
+    return default
+
+
+def save_enabled(enabled: bool) -> None:
+    tmp = CONF_PATH.with_suffix(".conf.tmp")
+    tmp.write_text(
+        "# Pipa Double-Tap-to-Wake configuration\n"
+        f"enabled={1 if enabled else 0}\n",
+        encoding="utf-8",
+    )
+    os.chmod(tmp, 0o644)
+    tmp.replace(CONF_PATH)
+
+
+def apply_state(enabled: bool) -> tuple[bool, bool]:
+    wake_p = wakeup_path()
+    dt_p = double_tap_path()
+    wake_ok = write_str(wake_p, "enabled" if enabled else "disabled") if wake_p else True
+    dt_ok = write_str(dt_p, "1" if enabled else "0") if dt_p else True
+    return wake_ok, dt_ok
+
+
+def cmd_status() -> int:
+    dt_p = double_tap_path()
+    wake_p = wakeup_path()
+    cfg_enabled = load_enabled(default=True)
+    dt_val = read_str(dt_p, "missing")
+    wake_val = read_str(wake_p, "missing")
+    print(f"supported={'yes' if dt_p else 'no'}")
+    print(f"double_tap={dt_val}")
+    print(f"power_wakeup={wake_val}")
+    print(f"configured={'on' if cfg_enabled else 'off'}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if not args or args[0] in ("-h", "--help", "help"):
+        print("Usage: pipa-dt2w-ctl <status|on|off|apply>")
+        return 0
+
+    cmd = args[0].lower()
+    if cmd == "status":
+        return cmd_status()
+
+    if os.geteuid() != 0:
+        print("Error: root privileges required (use sudo or pkexec).", file=sys.stderr)
+        return 1
+
+    if cmd in ("on", "enable", "1", "true"):
+        save_enabled(True)
+        wake_ok, dt_ok = apply_state(True)
+        if not (wake_ok and dt_ok):
+            print("Warning: failed to write one or more sysfs attributes.", file=sys.stderr)
+            return 1
+        print("Double-Tap-to-Wake enabled.")
+        return 0
+
+    if cmd in ("off", "disable", "0", "false"):
+        save_enabled(False)
+        wake_ok, dt_ok = apply_state(False)
+        if not (wake_ok and dt_ok):
+            print("Warning: failed to write one or more sysfs attributes.", file=sys.stderr)
+            return 1
+        print("Double-Tap-to-Wake disabled.")
+        return 0
+
+    if cmd == "apply":
+        enabled = load_enabled(default=True)
+        wake_ok, dt_ok = apply_state(enabled)
+        return 0 if (wake_ok and dt_ok) else 1
+
+    print(f"Unknown command: {args[0]}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

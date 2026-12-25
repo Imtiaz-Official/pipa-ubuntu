@@ -7,7 +7,7 @@
       <scale>2</scale>
       <primary>yes</primary>
       <transform>
-        <rotation>left</rotation>
+        <rotation>normal</rotation>
         <flipped>no</flipped>
       </transform>
       <monitor>

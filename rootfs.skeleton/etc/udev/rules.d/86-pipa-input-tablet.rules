@@ -1,8 +1,13 @@
-# Xiaomi Pad 6 (pipa): pair touchscreen + stylus and Nanosic 803 keyboard + touchpad
+# Xiaomi Pad 6 (pipa): Novatek NT36532 DT2W wakeup, touchscreen + stylus pairing, and Nanosic 803 pairing
 # Runs after 80-libinput-device-groups.rules so LIBINPUT_DEVICE_GROUP overrides
 # separate kernel phys paths (input/ts vs input/pen, input/keyboard vs input/touchpad).
 
 ACTION=="remove", GOTO="pipa_input_tablet_end"
+
+# Novatek NT36532 SPI touchscreen: enable wakeup and apply persisted Double-Tap-to-Wake state
+ACTION=="add|change|bind", SUBSYSTEM=="spi", DRIVER=="NVT-ts-spi", KERNEL=="spi4.0", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+ACTION=="add|change|bind", SUBSYSTEM=="spi", DRIVER=="NVT-ts-spi", KERNEL=="spi4.0", TEST=="double_tap", TEST=="/usr/local/bin/pipa-dt2w-ctl", RUN+="/usr/local/bin/pipa-dt2w-ctl apply"
+
 SUBSYSTEM!="input", GOTO="pipa_input_tablet_end"
 KERNEL!="event[0-9]*", GOTO="pipa_input_tablet_end"
 

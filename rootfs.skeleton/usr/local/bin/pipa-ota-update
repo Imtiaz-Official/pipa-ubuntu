@@ -347,7 +347,7 @@ def apply_overlay(tar_url: str, sha256: str) -> list[str]:
         subprocess.run(["systemctl", "enable", "pipa-sensor-sync.service"], check=False)
     if any(p.startswith("/etc/udev/rules.d/") for p in changed_paths):
         subprocess.run(["udevadm", "control", "--reload-rules"], check=False)
-        for subsys in ("input", "power_supply", "block", "dma_heap"):
+        for subsys in ("input", "spi", "power_supply", "block", "dma_heap"):
             subprocess.run(["udevadm", "trigger", f"--subsystem-match={subsys}"], check=False)
     if any(p.startswith("/etc/tmpfiles.d/") for p in changed_paths):
         subprocess.run(["systemd-tmpfiles", "--create", "/etc/tmpfiles.d/pipa-sensors.conf"], check=False)

@@ -35,9 +35,11 @@ const UPOWER_BUS = 'org.freedesktop.UPower';
 const UPOWER_PATH = '/org/freedesktop/UPower';
 
 const PIPA_CHARGE_CTL = '/usr/local/bin/pipa-charge-ctl';
+const PIPA_DT2W_CTL = '/usr/local/bin/pipa-dt2w-ctl';
 const PIPA_REFRESH_CTL = '/usr/local/bin/pipa-refresh-ctl';
 const BATT_SYSFS_DIR = '/sys/class/power_supply/qcom-battery';
 const CHG_SYSFS_DIR = '/sys/class/power_supply/pm8150b-charger';
+const DT2W_SYSFS_PATH = '/sys/bus/spi/drivers/NVT-ts-spi/spi4.0/double_tap';
 const CHARGE_CONF_PATH = '/etc/pipa-charge-ctl.conf';
 
 const A11Y_APPS_SCHEMA = 'org.gnome.desktop.a11y.applications';
@@ -287,6 +289,7 @@ class PipaControlsToggle extends QuickMenuToggle {
         this._applyingRefresh = false;
         this._syncingUi = false;
         this._chargeBusy = false;
+        this._dt2wBusy = false;
 
         this._currentHz = null;
         this._currentScale = null;
@@ -407,6 +410,21 @@ class PipaControlsToggle extends QuickMenuToggle {
         quickRow.add_child(this._touchpadBtn);
         quickRow.add_child(this._autoBrightBtn);
         toggleBox.add_child(quickRow);
+
+        if (GLib.file_test(DT2W_SYSFS_PATH, GLib.FileTest.EXISTS)) {
+            const dt2wRow = new St.BoxLayout({
+                x_expand: true,
+                style_class: 'pipa-pill-row',
+            });
+            this._dt2wBtn = createPillButton(_('Double Tap Wake'), 'input-tablet-symbolic', () => {
+                if (!this._syncingUi && !this._dt2wBusy)
+                    this._onDt2wToggled(!this._dt2wBtn.checked);
+            });
+            dt2wRow.add_child(this._dt2wBtn);
+            toggleBox.add_child(dt2wRow);
+        } else {
+            this._dt2wBtn = null;
+        }
 
         this._syncInputSwitches();
         menuBox.add_child(toggleBox);
@@ -1025,6 +1043,8 @@ class PipaControlsToggle extends QuickMenuToggle {
         try {
             this._limitBtn.checked = t.limitEnabled;
             this._bypassBtn.checked = t.bypassEnabled;
+            if (this._dt2wBtn)
+                this._dt2wBtn.checked = readIntFile(DT2W_SYSFS_PATH, 0) === 1;
         } finally {
             this._syncingUi = false;
         }
@@ -1064,6 +1084,27 @@ class PipaControlsToggle extends QuickMenuToggle {
 
     _onBypassToggled(enable) {
         this._runChargeCtl(['bypass', enable ? 'on' : 'off']);
+    }
+
+    async _onDt2wToggled(enable) {
+        if (this._dt2wBusy || this._destroyed || !this._dt2wBtn)
+            return;
+
+        this._dt2wBusy = true;
+        this._dt2wBtn.reactive = false;
+        try {
+            await runSubprocess(['pkexec', PIPA_DT2W_CTL, enable ? 'on' : 'off'], this._cancellable);
+        } catch (err) {
+            if (!err.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                console.error(`Pipa Controls: pipa-dt2w-ctl ${enable ? 'on' : 'off'} failed: ${err.message}`);
+        } finally {
+            this._dt2wBusy = false;
+            if (!this._destroyed) {
+                if (this._dt2wBtn)
+                    this._dt2wBtn.reactive = true;
+                this._refreshTelemetry();
+            }
+        }
     }
 
     _updateSubtitle() {

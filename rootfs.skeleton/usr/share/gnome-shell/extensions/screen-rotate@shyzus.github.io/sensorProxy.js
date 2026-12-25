@@ -21,6 +21,7 @@ export class SensorProxy {
   constructor(rotate_cb) {
     this._rotate_cb = rotate_cb;
     this._proxy = null;
+    this._prop_changed_id = 0;
     this._enabled = false;
     this._watcher_id = Gio.bus_watch_name(
       Gio.BusType.SYSTEM,
@@ -31,9 +32,17 @@ export class SensorProxy {
     );
   }
 
+  _disconnect_proxy() {
+    if (this._proxy !== null && this._prop_changed_id) {
+      this._proxy.disconnect(this._prop_changed_id);
+      this._prop_changed_id = 0;
+    }
+  }
+
   destroy() {
     Gio.bus_unwatch_name(this._watcher_id);
     if (this._enabled) this.disable();
+    this._disconnect_proxy();
     this._proxy = null;
   }
 
@@ -50,23 +59,28 @@ export class SensorProxy {
   }
 
   appeared(_connection, _name, _name_owner) {
+    this._disconnect_proxy();
     this._proxy = Gio.DBusProxy.new_for_bus_sync(
       Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, null,
       'net.hadess.SensorProxy', '/net/hadess/SensorProxy', 'net.hadess.SensorProxy',
       null);
-    this._proxy.connect('g-properties-changed', this.properties_changed.bind(this));
+    this._prop_changed_id = this._proxy.connect('g-properties-changed', this.properties_changed.bind(this));
     if (this._enabled) {
       this._proxy.call('ClaimAccelerometer', null, Gio.DBusCallFlags.NONE, 100, null, null);
     }
   }
 
   vanished(_connection, _name) {
+    this._disconnect_proxy();
     this._proxy = null;
   }
 
   get_accelerometer_orientation() {
-    if (this._enabled) {
+    if (this._enabled && this._proxy !== null) {
       let variant = this._proxy.get_cached_property('AccelerometerOrientation');
+      if (variant === null) {
+        return undefined;
+      }
       let orientation = variant.unpack();
       variant.unref();
       return orientation;
