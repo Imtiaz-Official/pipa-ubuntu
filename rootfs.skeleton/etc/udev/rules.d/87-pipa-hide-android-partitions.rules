@@ -1,0 +1,5 @@
+# Hide internal Qualcomm UFS (1d84000.ufshc) small Android/firmware partitions
+# (modem, dsp, bluetooth, persist, metadata, logfs, rescue, spunvm, cust)
+# from Files while keeping real storage partitions and external USB drives visible.
+# Dock drives remain hidden separately via dash-to-dock show-mounts=false.
+SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", ENV{ID_PATH}=="platform-1d84000.ufshc-*", ENV{ID_PART_ENTRY_NAME}=="logfs|metadata|persist|persistbak|rescue|cust|modem_a|modem_b|bluetooth_a|bluetooth_b|dsp_a|dsp_b|spunvm", ENV{UDISKS_IGNORE}="1"
