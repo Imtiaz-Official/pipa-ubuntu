@@ -42,6 +42,6 @@ portrait-height-percent=30
 round-key-corners=true
 system-accent-col=true
 font-size-px=16
-enable-tap-gesture=2
+enable-tap-gesture=0
 indicator-enabled=true
 play-sound=false
