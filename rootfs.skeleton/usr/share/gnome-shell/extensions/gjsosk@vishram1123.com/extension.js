@@ -154,11 +154,18 @@ export default class GjsOskExtension extends Extension {
         }
         this.openInterval = setInterval(() => {
             if (this.Keyboard != null) {
-                if (global.stage.key_focus == this.Keyboard && this.Keyboard.prevKeyFocus != null) {
-                    global.stage.key_focus = this.Keyboard.prevKeyFocus
+                if (this.Keyboard.opened || this.Keyboard.state === State.OPENING) {
+                    if (global.stage.key_focus == this.Keyboard && this.Keyboard.prevKeyFocus != null) {
+                        global.stage.key_focus = this.Keyboard.prevKeyFocus
+                    }
+                    const parent = this.Keyboard.get_parent();
+                    if (parent && parent.get_last_child() !== this.Keyboard) {
+                        parent.set_child_at_index(this.Keyboard, parent.get_n_children() - 1);
+                    }
+                    if (this.Keyboard.get_last_child() !== this.Keyboard.box) {
+                        this.Keyboard.set_child_at_index(this.Keyboard.box, this.Keyboard.get_n_children() - 1);
+                    }
                 }
-                this.Keyboard.get_parent().set_child_at_index(this.Keyboard, this.Keyboard.get_parent().get_n_children() - 1);
-                this.Keyboard.set_child_at_index(this.Keyboard.box, this.Keyboard.get_n_children() - 1);
                 if (!this.Keyboard.openedFromButton && this.lastInputMethod) {
                     if (Main.inputMethod.currentFocus != null && Main.inputMethod.currentFocus.is_focused() && !this.Keyboard.closedFromButton) {
                         this._openKeyboard();

@@ -189,7 +189,7 @@ class UclampDaemon:
 
     def schedule_rescan(self, cgroup_dir):
         now = time.monotonic()
-        self.pending_scans[cgroup_dir] = [now + 0.05, now + 0.25]
+        self.pending_scans[cgroup_dir] = [now + 0.03, now + 0.15, now + 0.45, now + 0.90]
 
     def scan_tree(self, path, target, schedule_empty=False):
         if not os.path.isdir(path):
