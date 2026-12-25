@@ -52,3 +52,17 @@
 .pipa-pill-btn-box {
     spacing: 4px;
 }
+
+.pipa-netspeed-box {
+    spacing: 6px;
+}
+
+.pipa-netspeed-label {
+    font-feature-settings: "tnum";
+    font-size: 0.9em;
+    font-weight: 600;
+}
+
+.pipa-netspeed-menu-item {
+    font-feature-settings: "tnum";
+}

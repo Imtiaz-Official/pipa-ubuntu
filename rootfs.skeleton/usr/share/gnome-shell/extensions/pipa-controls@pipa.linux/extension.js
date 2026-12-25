@@ -11,6 +11,7 @@ import St from 'gi://St';
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { QuickMenuToggle, SystemIndicator } from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
@@ -1149,6 +1150,169 @@ class PipaControlsToggle extends QuickMenuToggle {
     }
 });
 
+const PipaNetSpeedButton = GObject.registerClass(
+class PipaNetSpeedButton extends PanelMenu.Button {
+    _init() {
+        super._init(0.5, 'Pipa Net Speed');
+        this._destroyed = false;
+        this._prevRx = null;
+        this._prevTx = null;
+        this._prevUs = 0;
+        this._baseRx = null;
+        this._baseTx = null;
+        this._timerId = null;
+
+        const box = new St.BoxLayout({
+            style_class: 'panel-status-menu-box pipa-netspeed-box',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._label = new St.Label({
+            text: '↓ 0 B/s  ↑ 0 B/s',
+            style_class: 'pipa-netspeed-label',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        box.add_child(this._label);
+        this.add_child(box);
+
+        this._ifaceItem = new PopupMenu.PopupMenuItem('Interface: --', { reactive: false });
+        this._downItem = new PopupMenu.PopupMenuItem('Download: 0 B/s (Session: 0 B)', { reactive: false });
+        this._upItem = new PopupMenu.PopupMenuItem('Upload: 0 B/s (Session: 0 B)', { reactive: false });
+        this._downItem.label.add_style_class_name('pipa-netspeed-menu-item');
+        this._upItem.label.add_style_class_name('pipa-netspeed-menu-item');
+        this.menu.addMenuItem(this._ifaceItem);
+        this.menu.addMenuItem(this._downItem);
+        this.menu.addMenuItem(this._upItem);
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        const resetItem = new PopupMenu.PopupMenuItem('Reset Session Totals');
+        resetItem.connect('activate', () => {
+            const snap = this._readNetCounters();
+            this._baseRx = snap.rx;
+            this._baseTx = snap.tx;
+            this._update();
+        });
+        this.menu.addMenuItem(resetItem);
+
+        this._update();
+        this._timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+            if (this._destroyed)
+                return GLib.SOURCE_REMOVE;
+            this._update();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _readNetCounters() {
+        const raw = readTextFile('/proc/net/dev');
+        let rx = 0;
+        let tx = 0;
+        const active = [];
+        if (raw) {
+            const lines = raw.split('\n');
+            for (let i = 2; i < lines.length; i++) {
+                const line = lines[i].trim();
+                const colonIdx = line.indexOf(':');
+                if (colonIdx <= 0)
+                    continue;
+                const iface = line.slice(0, colonIdx).trim();
+                if (iface === 'lo' ||
+                    iface.startsWith('docker') ||
+                    iface.startsWith('veth') ||
+                    iface.startsWith('virbr') ||
+                    iface.startsWith('br-') ||
+                    iface.startsWith('cni'))
+                    continue;
+
+                const cols = line.slice(colonIdx + 1).trim().split(/\s+/);
+                if (cols.length < 10)
+                    continue;
+                const ifaceRx = Number.parseInt(cols[0], 10);
+                const ifaceTx = Number.parseInt(cols[8], 10);
+                if (Number.isFinite(ifaceRx) && Number.isFinite(ifaceTx)) {
+                    rx += ifaceRx;
+                    tx += ifaceTx;
+                    if (ifaceRx > 0 || ifaceTx > 0)
+                        active.push(iface);
+                }
+            }
+        }
+        return { rx, tx, ifaces: active };
+    }
+
+    _formatRate(bps) {
+        if (!Number.isFinite(bps) || bps < 1)
+            return '0 B/s';
+        if (bps < 1024)
+            return `${Math.round(bps)} B/s`;
+        const kb = bps / 1024;
+        if (kb < 1024)
+            return `${kb >= 100 ? Math.round(kb) : kb.toFixed(1)} KB/s`;
+        const mb = kb / 1024;
+        if (mb < 1024)
+            return `${mb >= 100 ? Math.round(mb) : mb.toFixed(1)} MB/s`;
+        const gb = mb / 1024;
+        return `${gb.toFixed(2)} GB/s`;
+    }
+
+    _formatTotal(bytes) {
+        if (!Number.isFinite(bytes) || bytes < 1)
+            return '0 B';
+        const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        let val = bytes;
+        let idx = 0;
+        while (val >= 1024 && idx < units.length - 1) {
+            val /= 1024;
+            idx++;
+        }
+        return idx === 0 ? `${Math.round(val)} B` : `${val.toFixed(val >= 100 ? 0 : 1)} ${units[idx]}`;
+    }
+
+    _update() {
+        if (this._destroyed)
+            return;
+        const nowUs = GLib.get_monotonic_time();
+        const snap = this._readNetCounters();
+
+        if (this._baseRx === null || snap.rx < this._baseRx)
+            this._baseRx = snap.rx;
+        if (this._baseTx === null || snap.tx < this._baseTx)
+            this._baseTx = snap.tx;
+
+        let rxRate = 0;
+        let txRate = 0;
+        if (this._prevRx !== null && this._prevUs > 0 && nowUs > this._prevUs) {
+            const dt = (nowUs - this._prevUs) / 1e6;
+            if (snap.rx >= this._prevRx)
+                rxRate = (snap.rx - this._prevRx) / dt;
+            if (snap.tx >= this._prevTx)
+                txRate = (snap.tx - this._prevTx) / dt;
+        }
+
+        this._prevRx = snap.rx;
+        this._prevTx = snap.tx;
+        this._prevUs = nowUs;
+
+        const downStr = this._formatRate(rxRate);
+        const upStr = this._formatRate(txRate);
+        this._label.text = `↓ ${downStr}  ↑ ${upStr}`;
+
+        if (this.menu?.isOpen) {
+            this._ifaceItem.label.text = `Interface: ${snap.ifaces.length ? snap.ifaces.join(', ') : 'Offline'}`;
+            this._downItem.label.text = `Download: ${downStr}  (Total: ${this._formatTotal(snap.rx - this._baseRx)})`;
+            this._upItem.label.text = `Upload: ${upStr}  (Total: ${this._formatTotal(snap.tx - this._baseTx)})`;
+        }
+    }
+
+    destroy() {
+        this._destroyed = true;
+        if (this._timerId) {
+            GLib.Source.remove(this._timerId);
+            this._timerId = null;
+        }
+        super.destroy();
+    }
+});
+
 const PipaControlsIndicator = GObject.registerClass(
 class PipaControlsIndicator extends SystemIndicator {
     _init(ext) {
@@ -1169,9 +1333,24 @@ export default class PipaControlsExtension extends Extension {
     enable() {
         this._indicator = new PipaControlsIndicator(this);
         Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
+
+        this._netSpeed = new PipaNetSpeedButton();
+        Main.panel.addToStatusArea('pipa-net-speed', this._netSpeed, 0, 'right');
+        try {
+            const rightBox = Main.panel._rightBox;
+            const qsContainer = Main.panel.statusArea.quickSettings?.container;
+            if (rightBox && qsContainer && qsContainer.get_parent() === rightBox)
+                rightBox.set_child_below_sibling(this._netSpeed.container, qsContainer);
+        } catch {
+            // Keep default right-box position if GNOME internals differ
+        }
     }
 
     disable() {
+        if (this._netSpeed) {
+            this._netSpeed.destroy();
+            this._netSpeed = null;
+        }
         if (this._indicator) {
             this._indicator.destroy();
             this._indicator = null;
