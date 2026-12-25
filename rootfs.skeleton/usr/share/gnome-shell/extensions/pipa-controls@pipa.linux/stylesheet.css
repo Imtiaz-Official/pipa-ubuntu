@@ -54,15 +54,22 @@
 }
 
 .pipa-netspeed-box {
-    spacing: 8px;
+    spacing: 6px;
 }
 
 .pipa-netspeed-col {
-    width: 6.4em;
-    text-align: right;
+    width: 5.8em;
     font-feature-settings: "tnum";
     font-size: 0.9em;
     font-weight: 600;
+}
+
+.pipa-netspeed-down {
+    text-align: right;
+}
+
+.pipa-netspeed-up {
+    text-align: left;
 }
 
 .pipa-netspeed-menu-item {

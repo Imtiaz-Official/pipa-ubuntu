@@ -1209,12 +1209,12 @@ class PipaNetSpeedButton extends PanelMenu.Button {
         });
         this._downLabel = new St.Label({
             text: '↓ 0 KB/s',
-            style_class: 'pipa-netspeed-col',
+            style_class: 'pipa-netspeed-col pipa-netspeed-down',
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._upLabel = new St.Label({
             text: '↑ 0 KB/s',
-            style_class: 'pipa-netspeed-col',
+            style_class: 'pipa-netspeed-col pipa-netspeed-up',
             y_align: Clutter.ActorAlign.CENTER,
         });
         box.add_child(this._downLabel);
