@@ -330,15 +330,27 @@ EOF
     local local_debs=("${local_debs_dir}/"*.deb)
     shopt -u nullglob
     if [[ ${#local_debs[@]} -gt 0 ]]; then
-        echo "### Installing ${#local_debs[@]} local .deb package(s)"
-        mkdir -p "${rootfs_dir}/tmp/local-debs"
-        cp -a "${local_debs[@]}" "${rootfs_dir}/tmp/local-debs/"
+        shopt -s nullglob
+        local v4l2_debs=("${local_debs_dir}/"libcamera-v4l2_*.deb)
+        shopt -u nullglob
 
+        local install_debs=()
         local chroot_debs=()
-        local deb_file pkg_name
+        local deb_file deb_base pkg_name
         for deb_file in "${local_debs[@]}"; do
-            chroot_debs+=("/tmp/local-debs/$(basename "$deb_file")")
+            deb_base="$(basename "$deb_file")"
+            # libcamera-tools depends strictly on libcamera-v4l2 (= <ver>); skip if absent
+            if [[ "$deb_base" == libcamera-tools_*.deb ]] && [[ ${#v4l2_debs[@]} -eq 0 ]]; then
+                echo "WARNING: Skipping ${deb_base} because libcamera-v4l2 is not present" >&2
+                continue
+            fi
+            install_debs+=("$deb_file")
+            chroot_debs+=("/tmp/local-debs/${deb_base}")
         done
+
+        echo "### Installing ${#install_debs[@]} local .deb package(s)"
+        mkdir -p "${rootfs_dir}/tmp/local-debs"
+        cp -a "${install_debs[@]}" "${rootfs_dir}/tmp/local-debs/"
 
         chroot "$rootfs_dir" /usr/bin/env DEBIAN_FRONTEND=noninteractive \
             apt-get install -y --allow-downgrades --no-install-recommends \
@@ -348,7 +360,7 @@ EOF
             "${chroot_debs[@]}"
 
         local hold_pkgs=()
-        for deb_file in "${local_debs[@]}"; do
+        for deb_file in "${install_debs[@]}"; do
             pkg_name="$(dpkg-deb -f "$deb_file" Package 2>/dev/null || true)"
             [[ -n "$pkg_name" ]] && hold_pkgs+=("$pkg_name")
         done

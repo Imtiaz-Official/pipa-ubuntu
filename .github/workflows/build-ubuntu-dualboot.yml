@@ -631,6 +631,9 @@ jobs:
           chmod +x .github/scripts/build-ota-overlay.sh .github/scripts/generate-ota-manifest.py
           .github/scripts/build-ota-overlay.sh rootfs.skeleton ota-dist/pipa-ota-overlay.tar.gz
           cp dist/*.deb ota-dist/
+          if ! ls ota-dist/libcamera-v4l2_*.deb >/dev/null 2>&1; then
+            rm -f ota-dist/libcamera-tools_*.deb
+          fi
 
           libcam_sha="$(gh api "repos/Imtiaz-Official/pipa-fedora-packages/commits?path=libcamera&per_page=1" --jq '.[0].sha // ""' 2>/dev/null | cut -c1-12 || true)"
           python3 .github/scripts/generate-ota-manifest.py \

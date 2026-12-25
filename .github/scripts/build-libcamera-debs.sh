@@ -124,6 +124,7 @@ shopt -s nullglob
 patterns=(
     'libcamera0.7_*.deb'
     'libcamera-ipa_*.deb'
+    'libcamera-v4l2_*.deb'
     'gstreamer1.0-libcamera_*.deb'
     'libcamera-tools_*.deb'
 )
