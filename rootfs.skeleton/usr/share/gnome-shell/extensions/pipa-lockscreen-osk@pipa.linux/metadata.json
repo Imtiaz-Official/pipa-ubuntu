@@ -1,0 +1,17 @@
+{
+  "uuid": "pipa-lockscreen-osk@pipa.linux",
+  "name": "Pipa Lockscreen OSK Layout",
+  "description": "Keeps the GNOME login and lock screen password prompt clearly above the on-screen keyboard on Xiaomi Pad 6 (pipa).",
+  "shell-version": [
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "session-modes": [
+    "user",
+    "unlock-dialog",
+    "gdm"
+  ],
+  "version": 1
+}

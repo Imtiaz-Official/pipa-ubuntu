@@ -3,3 +3,6 @@ orientation-lock=true
 
 [org/gnome/settings-daemon/plugins/power]
 power-button-action='suspend'
+
+[org/gnome/shell]
+enabled-extensions=['pipa-lockscreen-osk@pipa.linux']

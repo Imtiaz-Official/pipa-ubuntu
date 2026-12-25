@@ -1,0 +1,44 @@
+/* Compact OSK and auth prompt styling for GDM login and lock screen */
+
+#keyboard.pipa-lockscreen-keyboard .word-suggestions {
+    min-height: 0;
+    padding: 0;
+}
+
+#keyboard.pipa-lockscreen-keyboard .key-container {
+    padding: 3px;
+    spacing: 3px;
+}
+
+#keyboard.pipa-lockscreen-keyboard .keyboard-key {
+    font-size: 1.25em;
+    border-radius: 0.48em;
+}
+
+.login-dialog.pipa-compact-auth .user-widget.vertical,
+.unlock-dialog.pipa-compact-auth .user-widget.vertical {
+    spacing: 14px;
+}
+
+.login-dialog.pipa-compact-auth .user-widget.vertical .user-widget-label,
+.unlock-dialog.pipa-compact-auth .user-widget.vertical .user-widget-label {
+    font-size: 1.5em;
+    margin-bottom: 0.4em;
+}
+
+.login-dialog.pipa-compact-auth .user-widget.vertical .user-icon,
+.unlock-dialog.pipa-compact-auth .user-widget.vertical .user-icon {
+    icon-size: 108px;
+}
+
+.login-dialog.pipa-compact-auth .user-widget.vertical .user-icon StIcon,
+.unlock-dialog.pipa-compact-auth .user-widget.vertical .user-icon StIcon {
+    padding: 20px;
+}
+
+.login-dialog.pipa-compact-auth .login-dialog-message-hint,
+.login-dialog.pipa-compact-auth .login-dialog-message,
+.unlock-dialog.pipa-compact-auth .login-dialog-message-hint,
+.unlock-dialog.pipa-compact-auth .login-dialog-message {
+    min-height: 2em;
+}

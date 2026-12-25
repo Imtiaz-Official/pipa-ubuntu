@@ -10,6 +10,7 @@ cmdline, or machine identity.
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime as dt
 import fcntl
 import hashlib
@@ -359,6 +360,7 @@ def apply_overlay(tar_url: str, sha256: str) -> list[str]:
                 subprocess.run(["glib-compile-schemas", str(schema_dir)], check=False)
     if any(p.startswith("/etc/dconf/db/") for p in changed_paths) and shutil.which("dconf"):
         subprocess.run(["dconf", "update"], check=False)
+        ensure_user_extension_enabled("pipa-lockscreen-osk@pipa.linux")
     if any(p.startswith("/usr/share/gdm/dconf/") for p in changed_paths):
         gen_cfg = Path("/usr/share/gdm/generate-config")
         if gen_cfg.is_file():
@@ -394,6 +396,49 @@ def apply_overlay(tar_url: str, sha256: str) -> list[str]:
             subprocess.run(["systemctl", "try-restart", "zramswap.service"], check=False)
 
     return changed_paths
+
+
+def ensure_user_extension_enabled(uuid: str) -> None:
+    """Append uuid to any user-db enabled-extensions override that shadows system-db:local."""
+    if not shutil.which("dconf"):
+        return
+    run_user = Path("/run/user")
+    if not run_user.is_dir():
+        return
+    for entry in run_user.iterdir():
+        if not entry.name.isdigit() or int(entry.name) < 1000:
+            continue
+        bus = entry / "bus"
+        if not bus.exists():
+            continue
+        try:
+            pw = pwd.getpwuid(int(entry.name))
+            base_cmd = [
+                "runuser",
+                "-u",
+                pw.pw_name,
+                "--",
+                "env",
+                f"DBUS_SESSION_BUS_ADDRESS=unix:path={bus}",
+                f"XDG_RUNTIME_DIR={entry}",
+                "dconf",
+            ]
+            res = subprocess.run([*base_cmd, "read", "/org/gnome/shell/enabled-extensions"], capture_output=True, text=True, timeout=5)
+            raw = res.stdout.strip()
+            if res.returncode != 0 or not raw or raw == "@as []":
+                continue
+            enabled = ast.literal_eval(raw)
+            if not isinstance(enabled, list) or uuid in enabled:
+                continue
+            dres = subprocess.run([*base_cmd, "read", "/org/gnome/shell/disabled-extensions"], capture_output=True, text=True, timeout=5)
+            draw = dres.stdout.strip()
+            disabled = ast.literal_eval(draw) if dres.returncode == 0 and draw and draw != "@as []" else []
+            if isinstance(disabled, list) and uuid in disabled:
+                continue
+            enabled.append(uuid)
+            subprocess.run([*base_cmd, "write", "/org/gnome/shell/enabled-extensions", repr(enabled)], check=False, timeout=5)
+        except Exception:
+            pass
 
 
 def notify_desktop(title: str, body: str) -> None:
