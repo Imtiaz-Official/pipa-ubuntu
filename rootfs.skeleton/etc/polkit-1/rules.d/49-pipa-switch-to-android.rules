@@ -1,0 +1,8 @@
+/* Allow members of the sudo or wheel group to run pipa-switch-to-android via pkexec without a password prompt. */
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.policykit.exec" &&
+        action.lookup("program") === "/usr/local/bin/pipa-switch-to-android" &&
+        (subject.isInGroup("sudo") || subject.isInGroup("wheel"))) {
+        return polkit.Result.YES;
+    }
+});

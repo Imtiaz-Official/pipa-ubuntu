@@ -1,0 +1,80 @@
+name: Sync Pipa OTA Overlay
+run-name: "OTA Overlay Sync · ${GITHUB_SHA::7}"
+
+permissions:
+  contents: write
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rootfs.skeleton/**"
+      - ".github/scripts/build-ota-overlay.sh"
+      - ".github/scripts/generate-ota-manifest.py"
+      - ".github/workflows/ota-overlay-sync.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ota-latest-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-overlay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build pipa-ota-overlay.tar.gz
+        run: |
+          mkdir -p ota-dist
+          chmod +x .github/scripts/build-ota-overlay.sh .github/scripts/generate-ota-manifest.py
+          .github/scripts/build-ota-overlay.sh rootfs.skeleton ota-dist/pipa-ota-overlay.tar.gz
+
+      - name: Merge with existing ota-latest manifest and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          builder_sha="${GITHUB_SHA::12}"
+          ubuntu_ver="26.04"
+
+          if ! gh release view ota-latest >/dev/null 2>&1; then
+            gh release create ota-latest --prerelease --title "Pipa Ubuntu OTA Latest" --notes "Rolling OTA channel (.deb packages + userspace overlay)"
+          fi
+
+          mkdir -p prev
+          gh release download ota-latest -p "ota-manifest.json" -D prev || true
+
+          if [ -s prev/ota-manifest.json ]; then
+            python3 - prev/ota-manifest.json ota-dist/pipa-ota-overlay.tar.gz ota-dist/ota-manifest.json "$builder_sha" "$ubuntu_ver" <<'PY'
+          import datetime as dt, hashlib, json, pathlib, sys
+          prev_p, tar_p, out_p, bsha, uver = sys.argv[1:6]
+          m = json.loads(pathlib.Path(prev_p).read_text())
+          tp = pathlib.Path(tar_p)
+          m["generated_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          m["builder_sha"] = bsha
+          m["ubuntu_version"] = uver
+          m["overlay"] = {
+              "filename": tp.name,
+              "sha256": hashlib.sha256(tp.read_bytes()).hexdigest(),
+              "size": tp.stat().st_size,
+          }
+          pathlib.Path(out_p).write_text(json.dumps(m, indent=2) + "\n")
+          PY
+          else
+            python3 .github/scripts/generate-ota-manifest.py \
+              --dist-dir ota-dist \
+              --out ota-dist/ota-manifest.json \
+              --tag "ota-latest" \
+              --ubuntu-version "$ubuntu_ver" \
+              --builder-sha "$builder_sha"
+          fi
+
+          # Refresh SHA256SUMS.txt across current overlay + any .deb packages already on ota-latest
+          mkdir -p all-assets
+          gh release download ota-latest -p "*.deb" -D all-assets || true
+          cp ota-dist/pipa-ota-overlay.tar.gz ota-dist/ota-manifest.json all-assets/
+          (cd all-assets && sha256sum * > ../ota-dist/SHA256SUMS.txt)
+
+          gh release upload ota-latest ota-dist/pipa-ota-overlay.tar.gz ota-dist/ota-manifest.json ota-dist/SHA256SUMS.txt --clobber
+          gh release edit ota-latest --prerelease

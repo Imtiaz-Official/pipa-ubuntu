@@ -1,0 +1,317 @@
+name: Sync Pipa OTA Debs
+run-name: "OTA Debs Sync (${{ github.event_name }})"
+
+permissions:
+  contents: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      ubuntu_version:
+        description: "Target Ubuntu version (e.g. 26.04)"
+        required: false
+        default: "26.04"
+        type: string
+      force_all:
+        description: "Rebuild kernel, pipa, and libcamera .deb packages even if SHAs match ota-latest"
+        required: false
+        default: false
+        type: boolean
+  repository_dispatch:
+    types: [pipa-packages-updated]
+  schedule:
+    # Poll pipa-fedora-packages every 2 hours; exits quickly if nothing changed
+    - cron: "0 */2 * * *"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      ubuntu_version: ${{ steps.c.outputs.ubuntu_version }}
+      pkg_sha: ${{ steps.c.outputs.pkg_sha }}
+      libcamera_sha: ${{ steps.c.outputs.libcamera_sha }}
+      builder_sha: ${{ steps.c.outputs.builder_sha }}
+      should_build_debs: ${{ steps.c.outputs.should_build_debs }}
+      should_build_libcamera: ${{ steps.c.outputs.should_build_libcamera }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Compare pipa-fedora-packages HEAD against ota-latest manifest
+        id: c
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQ_VERSION: ${{ inputs.ubuntu_version || '26.04' }}
+          FORCE_ALL: ${{ inputs.force_all || 'false' }}
+        run: |
+          set -euo pipefail
+          uver="${REQ_VERSION:-26.04}"
+          [ "$uver" = "auto" ] && uver="26.04"
+          pkg_sha="$(git ls-remote https://github.com/Imtiaz-Official/pipa-fedora-packages.git refs/heads/main | awk '{print substr($1,1,12)}')"
+          libcam_sha="$(gh api "repos/Imtiaz-Official/pipa-fedora-packages/commits?path=libcamera&per_page=1" --jq '.[0].sha // ""' 2>/dev/null | cut -c1-12 || true)"
+          builder_sha="${GITHUB_SHA::12}"
+
+          mkdir -p prev
+          gh release download ota-latest -p "ota-manifest.json" -D prev 2>/dev/null || true
+
+          prev_pkg=""
+          prev_libcam=""
+          has_debs="false"
+          has_libcam="false"
+          if [ -s prev/ota-manifest.json ]; then
+            read -r prev_pkg prev_libcam has_debs has_libcam < <(python3 - prev/ota-manifest.json <<'PY'
+          import json, sys
+          m = json.load(open(sys.argv[1]))
+          debs = m.get("debs") or []
+          hk = any((d.get("name") or "").startswith("linux-image-") for d in debs)
+          hp = any((d.get("name") or "").startswith("pipa-") for d in debs)
+          hl = any((d.get("name") or "").startswith("libcamera") for d in debs)
+          print(m.get("pkg_sha") or "none", m.get("libcamera_sha") or "none", "true" if (hk and hp) else "false", "true" if hl else "false")
+          PY
+            )
+            [ "$prev_pkg" = "none" ] && prev_pkg=""
+            [ "$prev_libcam" = "none" ] && prev_libcam=""
+          fi
+
+          build_debs="false"
+          build_libcam="false"
+          if [ "$FORCE_ALL" = "true" ] || [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            build_debs="true"
+            if [ "$FORCE_ALL" = "true" ] || [ "$has_libcam" != "true" ] || [ "$libcam_sha" != "$prev_libcam" ]; then
+              build_libcam="true"
+            fi
+          elif [ "$has_debs" != "true" ] || [ "$pkg_sha" != "$prev_pkg" ]; then
+            build_debs="true"
+            if [ "$has_libcam" != "true" ] || [ "$libcam_sha" != "$prev_libcam" ]; then
+              build_libcam="true"
+            fi
+          fi
+
+          {
+            echo "ubuntu_version=${uver}"
+            echo "pkg_sha=${pkg_sha}"
+            echo "libcamera_sha=${libcam_sha}"
+            echo "builder_sha=${builder_sha}"
+            echo "should_build_debs=${build_debs}"
+            echo "should_build_libcamera=${build_libcam}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Pipa OTA Debs Check"
+            echo "- \`ubuntu_version\`: \`${uver}\`"
+            echo "- \`pkg_sha\`: \`${pkg_sha}\` (previous: \`${prev_pkg:-none}\`)"
+            echo "- \`libcamera_sha\`: \`${libcam_sha}\` (previous: \`${prev_libcam:-none}\`)"
+            echo "- \`should_build_debs\`: \`${build_debs}\`"
+            echo "- \`should_build_libcamera\`: \`${build_libcam}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-kernel:
+    needs: [check]
+    if: needs.check.outputs.should_build_debs == 'true'
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      kernel_evr: ${{ steps.kmeta.outputs.kernel_evr }}
+    steps:
+      - name: Checkout Imtiaz-Official/pipa-ubuntu
+        uses: actions/checkout@v6
+        with:
+          path: builder
+
+      - name: Checkout Imtiaz-Official/pipa-fedora-packages
+        uses: actions/checkout@v6
+        with:
+          repository: Imtiaz-Official/pipa-fedora-packages
+          path: pkg
+
+      - name: Checkout rr1111/linux-pipa (pinned commit)
+        uses: actions/checkout@v6
+        with:
+          repository: rr1111/linux-pipa
+          ref: 4e4b30b6533c498a2a87061e455330afa20dd3b6
+          fetch-depth: 1
+          path: linux-pipa
+
+      - name: Build patched kernel .deb packages natively on ARM64
+        env:
+          UBUNTU_VER: ${{ needs.check.outputs.ubuntu_version }}
+        run: |
+          mkdir -p local-kernel-debs
+          chmod +x builder/.github/scripts/build-kernel-debs.sh
+          docker run --rm \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -e SKIP_FLASHER_HOOK=1 \
+            -v "$(pwd)/builder:/builder:ro" \
+            -v "$(pwd)/pkg:/pkg:ro" \
+            -v "$(pwd)/linux-pipa:/src" \
+            -v "$(pwd)/local-kernel-debs:/out" \
+            "ubuntu:${UBUNTU_VER}" /bin/bash /builder/.github/scripts/build-kernel-debs.sh /pkg /src /out /builder
+
+      - name: Record Kernel EVR
+        id: kmeta
+        run: |
+          if [ -s local-kernel-debs/.kernel_evr ]; then
+            evr="$(cat local-kernel-debs/.kernel_evr)"
+            rm -f local-kernel-debs/.kernel_evr
+          else
+            kdeb="$(ls -1 local-kernel-debs/linux-image-*.deb | head -n 1)"
+            evr="$(dpkg-deb -f "$kdeb" Version)"
+          fi
+          echo "kernel_evr=${evr}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ota-kernel-debs
+          path: local-kernel-debs/*.deb
+
+  build-debs:
+    needs: [check]
+    if: needs.check.outputs.should_build_debs == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout Imtiaz-Official/pipa-ubuntu
+        uses: actions/checkout@v6
+        with:
+          path: builder
+
+      - name: Checkout Imtiaz-Official/pipa-fedora-packages
+        uses: actions/checkout@v6
+        with:
+          repository: Imtiaz-Official/pipa-fedora-packages
+          path: pkg
+
+      - name: Build pipa support .deb packages natively on ARM64
+        env:
+          UBUNTU_VER: ${{ needs.check.outputs.ubuntu_version }}
+        run: |
+          mkdir -p local-pipa-debs
+          chmod +x builder/.github/scripts/build-pipa-debs.sh
+          docker run --rm \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -v "$(pwd)/builder:/builder:ro" \
+            -v "$(pwd)/pkg:/pkg:ro" \
+            -v "$(pwd)/local-pipa-debs:/out" \
+            "ubuntu:${UBUNTU_VER}" /bin/bash /builder/.github/scripts/build-pipa-debs.sh /pkg /builder /out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ota-pipa-debs
+          path: local-pipa-debs/*.deb
+
+  build-libcamera:
+    needs: [check]
+    if: needs.check.outputs.should_build_libcamera == 'true'
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      libcamera_evr: ${{ steps.lmeta.outputs.libcamera_evr }}
+    steps:
+      - name: Checkout Imtiaz-Official/pipa-fedora-packages
+        uses: actions/checkout@v6
+        with:
+          repository: Imtiaz-Official/pipa-fedora-packages
+          path: pkg
+
+      - name: Checkout Imtiaz-Official/pipa-ubuntu
+        uses: actions/checkout@v6
+        with:
+          path: builder
+
+      - name: Build patched libcamera .deb packages natively on ARM64
+        env:
+          UBUNTU_VER: ${{ needs.check.outputs.ubuntu_version }}
+        run: |
+          mkdir -p local-libcamera-debs
+          chmod +x builder/.github/scripts/build-libcamera-debs.sh
+          docker run --rm \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -v "$(pwd)/pkg:/pkg:ro" \
+            -v "$(pwd)/builder:/builder:ro" \
+            -v "$(pwd)/local-libcamera-debs:/out" \
+            "ubuntu:${UBUNTU_VER}" /bin/bash /builder/.github/scripts/build-libcamera-debs.sh /pkg /out /builder
+
+      - name: Record libcamera EVR
+        id: lmeta
+        run: |
+          if [ -s local-libcamera-debs/.libcamera_evr ]; then
+            evr="$(cat local-libcamera-debs/.libcamera_evr)"
+            rm -f local-libcamera-debs/.libcamera_evr
+          else
+            ldeb="$(ls -1 local-libcamera-debs/libcamera*.deb | head -n 1)"
+            evr="$(dpkg-deb -f "$ldeb" Version)"
+          fi
+          echo "libcamera_evr=${evr}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ota-libcamera-debs
+          path: local-libcamera-debs/*.deb
+
+  publish-ota:
+    needs: [check, build-kernel, build-debs, build-libcamera]
+    if: always() && needs.check.outputs.should_build_debs == 'true' && needs.build-kernel.result == 'success' && needs.build-debs.result == 'success' && (needs.build-libcamera.result == 'success' || needs.build-libcamera.result == 'skipped')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ota-latest-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ota-kernel-debs
+          path: ota-dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ota-pipa-debs
+          path: ota-dist
+
+      - if: needs.build-libcamera.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: ota-libcamera-debs
+          path: ota-dist
+
+      - name: Package overlay, manifest, and publish ota-latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UBUNTU_VER: ${{ needs.check.outputs.ubuntu_version }}
+          PKG_SHA: ${{ needs.check.outputs.pkg_sha }}
+          LIBCAM_SHA: ${{ needs.check.outputs.libcamera_sha }}
+          BUILDER_SHA: ${{ needs.check.outputs.builder_sha }}
+          KERNEL_EVR: ${{ needs.build-kernel.outputs.kernel_evr }}
+          LIBCAM_EVR: ${{ needs.build-libcamera.outputs.libcamera_evr }}
+        run: |
+          set -euo pipefail
+          if ! gh release view ota-latest >/dev/null 2>&1; then
+            gh release create ota-latest --prerelease --title "Pipa Ubuntu OTA Latest" --notes "Rolling OTA channel (.deb packages + userspace overlay)"
+          fi
+
+          if [ "${{ needs.build-libcamera.result }}" = "skipped" ]; then
+            gh release download ota-latest -p "libcamera*.deb" -D ota-dist || true
+            if [ -z "${LIBCAM_EVR:-}" ]; then
+              gh release download ota-latest -p "ota-manifest.json" -D prev || true
+              [ -s prev/ota-manifest.json ] && LIBCAM_EVR="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("libcamera_evr",""))' prev/ota-manifest.json)" || true
+            fi
+          fi
+
+          chmod +x .github/scripts/build-ota-overlay.sh .github/scripts/generate-ota-manifest.py
+          .github/scripts/build-ota-overlay.sh rootfs.skeleton ota-dist/pipa-ota-overlay.tar.gz
+
+          python3 .github/scripts/generate-ota-manifest.py \
+            --dist-dir ota-dist \
+            --out ota-dist/ota-manifest.json \
+            --tag "ota-latest" \
+            --ubuntu-version "$UBUNTU_VER" \
+            --builder-sha "$BUILDER_SHA" \
+            --pkg-sha "$PKG_SHA" \
+            --libcamera-sha "$LIBCAM_SHA" \
+            --kernel-evr "$KERNEL_EVR" \
+            --libcamera-evr "$LIBCAM_EVR"
+
+          (cd ota-dist && sha256sum * > SHA256SUMS.txt)
+
+          for old_asset in $(gh release view ota-latest --json assets --jq '.assets[].name | select(endswith(".deb"))'); do
+            gh release delete-asset ota-latest "$old_asset" -y || true
+          done
+
+          gh release upload ota-latest ota-dist/* --clobber
+          gh release edit ota-latest --prerelease --notes "Rolling OTA channel (kernel-pipa ${KERNEL_EVR}, packages ${PKG_SHA}, overlay ${BUILDER_SHA})."

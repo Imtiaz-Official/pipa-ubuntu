@@ -1,0 +1,13 @@
+[Unit]
+Description=Apply Pipa DualBoot First-Boot Provisioning
+ConditionPathExists=/etc/pipa-firstboot.env
+After=local-fs.target
+Before=display-manager.service gdm3.service gdm.service NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/pipa-firstboot
+RemainAfterExit=no
+
+[Install]
+WantedBy=multi-user.target

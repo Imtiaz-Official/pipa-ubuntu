@@ -1,0 +1,16 @@
+{
+  "uuid": "pipa-controls@pipa.linux",
+  "name": "Pipa Controls",
+  "description": "Quick Settings hub for Xiaomi Pad 6 (pipa): refresh rate, battery care & USB bypass, power profile, and tablet input tweaks.",
+  "shell-version": [
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.pipa-controls",
+  "session-modes": [
+    "user"
+  ],
+  "version": 1
+}

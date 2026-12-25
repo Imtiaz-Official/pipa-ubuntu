@@ -1,0 +1,38 @@
+#!/bin/sh
+# initramfs-tools hook for Xiaomi Pad 6 (pipa) Novatek display/touch firmware
+# Installed to /usr/share/initramfs-tools/hooks/pipa-nvtfw
+
+set -e
+
+PREREQ=""
+prereqs()
+{
+    echo "$PREREQ"
+}
+
+case "${1:-}" in
+    prereqs)
+        prereqs
+        exit 0
+        ;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+for fw in nt36532_csot.bin nt36532_tianma.bin; do
+    for dir in /usr/lib/firmware/novatek /lib/firmware/novatek; do
+        if [ -e "${dir}/${fw}" ]; then
+            copy_file firmware "${dir}/${fw}" "/lib/firmware/novatek/${fw}"
+            break
+        elif [ -e "${dir}/${fw}.zst" ]; then
+            copy_file firmware "${dir}/${fw}.zst" "/lib/firmware/novatek/${fw}.zst"
+            break
+        elif [ -e "${dir}/${fw}.xz" ]; then
+            copy_file firmware "${dir}/${fw}.xz" "/lib/firmware/novatek/${fw}.xz"
+            break
+        fi
+    done
+done
+
+# Ensure modular panel driver is included alongside firmware in early boot
+manual_add_modules panel-novatek-nt36532 || true

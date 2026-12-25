@@ -1,0 +1,14 @@
+{
+  "policies": {
+    "Preferences": {
+      "browser.urlbar.autoFill": {
+        "Value": false,
+        "Status": "default"
+      },
+      "browser.newtabpage.activity-stream.improvesearch.handoffToAwesomebar": {
+        "Value": false,
+        "Status": "default"
+      }
+    }
+  }
+}

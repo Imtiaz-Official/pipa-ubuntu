@@ -1,0 +1,47 @@
+#!/bin/bash
+set -euo pipefail
+
+# Ensure dconf profiles load system-db:local
+mkdir -p /etc/dconf/profile
+if [[ ! -f /etc/dconf/profile/user ]]; then
+    cat > /etc/dconf/profile/user <<'EOF'
+user-db:user
+system-db:local
+EOF
+elif ! grep -q '^system-db:local$' /etc/dconf/profile/user; then
+    echo 'system-db:local' >> /etc/dconf/profile/user
+fi
+if [[ -f /etc/dconf/profile/ubuntu ]] && ! grep -q '^system-db:local$' /etc/dconf/profile/ubuntu; then
+    echo 'system-db:local' >> /etc/dconf/profile/ubuntu
+fi
+
+# Compile local dconf database if missing or stale
+if command -v dconf >/dev/null 2>&1 && [[ -d /etc/dconf/db/local.d ]]; then
+    needs_dconf_update=0
+    if [[ ! -f /etc/dconf/db/local ]]; then
+        needs_dconf_update=1
+    else
+        for f in /etc/dconf/db/local.d/*; do
+            [[ -e "$f" ]] || continue
+            if [[ "$f" -nt /etc/dconf/db/local ]]; then
+                needs_dconf_update=1
+                break
+            fi
+        done
+    fi
+    if [[ "$needs_dconf_update" -eq 1 ]]; then
+        dconf update || true
+    fi
+fi
+
+# Configure Flatpak Flathub remote (APT + Flathub without Snap bloat)
+if command -v flatpak >/dev/null 2>&1; then
+    if [[ -f /etc/pipa/flathub.flatpakrepo ]]; then
+        flatpak remote-add --system --if-not-exists flathub /etc/pipa/flathub.flatpakrepo || true
+    else
+        flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+    fi
+
+    mkdir -p /var/lib/flatpak
+    touch /var/lib/flatpak/.pipa-flathub-initialized
+fi

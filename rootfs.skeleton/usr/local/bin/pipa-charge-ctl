@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""Smart charging, bypass power-path, and 33W PPS controller for Xiaomi Pad 6 (pipa)."""
+
+from __future__ import annotations
+
+import glob
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+CONF_PATH = Path("/etc/pipa-charge-ctl.conf")
+PM8150B_DIR = Path("/sys/class/power_supply/pm8150b-charger")
+BATT_DIR = Path("/sys/class/power_supply/qcom-battery")
+BQ_DIR = Path("/sys/class/power_supply/bq2597x-standalone")
+
+
+def find_tcpm_dir() -> Path | None:
+    matches = sorted(glob.glob("/sys/class/power_supply/tcpm-source-psy-*"))
+    return Path(matches[0]) if matches else None
+
+
+def find_pm8150b_iio_dir() -> Path | None:
+    for dev in sorted(glob.glob("/sys/bus/iio/devices/iio:device*")):
+        name_file = Path(dev) / "name"
+        if name_file.exists() and "pmic@2:adc" in name_file.read_text().strip():
+            return Path(dev)
+    return None
+
+
+def read_str(path: Path, default: str = "") -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return default
+
+
+def read_int(path: Path, default: int | None = None) -> int | None:
+    s = read_str(path, "")
+    if not s:
+        return default
+    try:
+        return int(s)
+    except ValueError:
+        return default
+
+
+def write_val(path: Path, val: str | int) -> bool:
+    try:
+        path.write_text(f"{val}\n")
+        return True
+    except OSError:
+        return False
+
+
+def load_config() -> dict[str, int]:
+    cfg = {"limit": 0, "pps": 1}
+    if CONF_PATH.exists():
+        for line in CONF_PATH.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = [x.strip() for x in line.split("=", 1)]
+            if k in cfg:
+                try:
+                    cfg[k] = int(v)
+                except ValueError:
+                    pass
+    return cfg
+
+
+def save_config(cfg: dict[str, int]) -> None:
+    lines = [
+        "# Pipa Smart Charge configuration",
+        f"limit={cfg['limit']}",
+        f"pps={cfg['pps']}",
+    ]
+    CONF_PATH.write_text("\n".join(lines) + "\n")
+
+
+def tcpm_supports_pps(tcpm_dir: Path | None) -> bool:
+    if not tcpm_dir:
+        return False
+    usb_type = read_str(tcpm_dir / "usb_type", "")
+    return "PD_PPS" in usb_type
+
+
+def bq_supports_pps_control() -> bool:
+    online_path = BQ_DIR / "online"
+    if not online_path.exists():
+        return False
+    return os.access(online_path, os.W_OK)
+
+
+def stop_pps_pump(tcpm_dir: Path | None) -> None:
+    if (BQ_DIR / "online").exists():
+        write_val(BQ_DIR / "online", 0)
+    if tcpm_dir:
+        cur_online = read_int(tcpm_dir / "online", 0)
+        if cur_online == 2:
+            write_val(tcpm_dir / "online", 1)
+
+
+def set_bypass(enable: bool, tcpm_dir: Path | None = None) -> bool:
+    if enable:
+        stop_pps_pump(tcpm_dir or find_tcpm_dir())
+        return write_val(PM8150B_DIR / "input_suspend", 2)
+    return write_val(PM8150B_DIR / "input_suspend", 0)
+
+
+def cmd_status() -> int:
+    cfg = load_config()
+    tcpm_dir = find_tcpm_dir()
+    iio_dir = find_pm8150b_iio_dir()
+
+    cap = read_int(BATT_DIR / "capacity", -1)
+    vbat_uv = read_int(BATT_DIR / "voltage_now", 0) or 0
+    ibat_ua = read_int(BATT_DIR / "current_now", 0) or 0
+    btemp_t = read_int(BATT_DIR / "temp", 0) or 0
+    bstat = read_str(BATT_DIR / "status", "Unknown")
+
+    chg_stat = read_str(PM8150B_DIR / "status", "Unknown")
+    susp = read_int(PM8150B_DIR / "input_suspend", -1)
+    susp_label = {0: "normal", 1: "suspended", 2: "bypass (wall power)"}.get(susp, str(susp))
+    aicl_ua = read_int(PM8150B_DIR / "current_max", 0) or 0
+
+    usbin_v = (read_int(iio_dir / "in_voltage_usb_in_v_div_16_input", 0) or 0) / 1e6 if iio_dir else 0.0
+    usbin_i = ((read_int(iio_dir / "in_voltage_usb_in_i_uv_input", 0) or 0) * 5) / 1e6 if iio_dir else 0.0
+
+    print("=== Battery (qcom-battery) ===")
+    print(f"  Charge:  {cap}% ({bstat})")
+    print(f"  Cell:    {vbat_uv/1e6:.3f} V  |  {ibat_ua/1e6:.2f} A  |  {(vbat_uv/1e6)*(ibat_ua/1e6):.2f} W")
+    print(f"  Temp:    {btemp_t/10:.1f} C")
+    print("=== Charger (pm8150b-charger) ===")
+    print(f"  Status:  {chg_stat}  |  Mode: {susp_label}  |  AICL limit: {aicl_ua/1e6:.2f} A")
+    print(f"  USBIN:   {usbin_v:.2f} V  |  {usbin_i:.2f} A  |  {usbin_v*usbin_i:.2f} W")
+
+    if tcpm_dir:
+        pd_on = read_int(tcpm_dir / "online", 0)
+        pd_v = (read_int(tcpm_dir / "voltage_now", 0) or 0) / 1e6
+        pd_i = (read_int(tcpm_dir / "current_max", 0) or 0) / 1e6
+        pd_type = read_str(tcpm_dir / "usb_type", "")
+        print("=== USB-C PD (tcpm) ===")
+        print(f"  Online:  {pd_on} ({'PPS' if pd_on == 2 else 'Fixed' if pd_on == 1 else 'Offline'})  |  {pd_v:.2f} V @ {pd_i:.2f} A max")
+        print(f"  Types:   {pd_type}")
+
+    if BQ_DIR.exists():
+        bq_pres = read_int(BQ_DIR / "present", 0)
+        bq_on = read_int(BQ_DIR / "online", -1)
+        bq_stat = read_str(BQ_DIR / "status", "Unknown")
+        bq_v = (read_int(BQ_DIR / "voltage_now", 0) or 0) / 1e6
+        bq_i = (read_int(BQ_DIR / "current_now", 0) or 0) / 1e6
+        bq_t = (read_int(BQ_DIR / "temp", 0) or 0) / 10
+        print("=== 33W Charge Pump (bq2597x-standalone) ===")
+        print(f"  Present: {bq_pres}  |  Online: {bq_on}  |  Status: {bq_stat}")
+        if (BQ_DIR / "voltage_now").exists():
+            print(f"  VBUS:    {bq_v:.3f} V  |  IBUS: {bq_i:.2f} A ({bq_v*bq_i:.2f} W)  |  Die: {bq_t:.1f} C")
+
+    print("=== Policy (/etc/pipa-charge-ctl.conf) ===")
+    lim_str = f"{cfg['limit']}% (bypass above)" if cfg["limit"] > 0 else "off (100%)"
+    print(f"  Limit:   {lim_str}  |  33W PPS auto: {'on' if cfg['pps'] else 'off'}")
+    return 0
+
+
+def run_daemon() -> int:
+    running = True
+
+    def _stop(_sig, _frame):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+
+    pps_active = False
+    target_mv = 8000
+
+    try:
+        while running:
+            cfg = load_config()
+            tcpm_dir = find_tcpm_dir()
+            usb_on = (read_int(PM8150B_DIR / "online", 0) or 0) == 1
+            cap = read_int(BATT_DIR / "capacity", 100) or 100
+            vbat_uv = read_int(BATT_DIR / "voltage_now", 0) or 0
+            temp_c = (read_int(BATT_DIR / "temp", 250) or 250) / 10.0
+
+            if not usb_on:
+                if pps_active:
+                    stop_pps_pump(tcpm_dir)
+                    write_val(PM8150B_DIR / "input_suspend", 0)
+                    pps_active = False
+                time.sleep(5)
+                continue
+
+            limit = cfg["limit"]
+            cur_susp = read_int(PM8150B_DIR / "input_suspend", 0) or 0
+
+            # 1. Conservation / Bypass limit check
+            if limit > 0:
+                if cap >= limit:
+                    if pps_active:
+                        stop_pps_pump(tcpm_dir)
+                        pps_active = False
+                    if cur_susp != 2:
+                        write_val(PM8150B_DIR / "input_suspend", 2)
+                    time.sleep(3)
+                    continue
+                if cap <= max(limit - 5, 5) and cur_susp == 2 and not pps_active:
+                    write_val(PM8150B_DIR / "input_suspend", 0)
+
+            # 2. Safe 33W PPS Charge-Pump coordination (when kernel exposes bq2597x online)
+            max_pps_cap = 78 if limit == 0 else min(78, limit - 2)
+            can_pps = (
+                cfg["pps"] == 1
+                and bq_supports_pps_control()
+                and tcpm_supports_pps(tcpm_dir)
+                and cap < max_pps_cap
+                and 3100000 <= vbat_uv <= 4280000
+                and temp_c < 42.0
+            )
+
+            if not pps_active and can_pps and tcpm_dir:
+                # Switch tcpm to PPS and pre-align VBUS = 2 * VBAT + 300 mV
+                if write_val(tcpm_dir / "online", 2):
+                    min_mv = (read_int(tcpm_dir / "voltage_min", 5000000) or 5000000) // 1000
+                    max_mv = (read_int(tcpm_dir / "voltage_max", 11000000) or 11000000) // 1000
+                    max_ma = min((read_int(tcpm_dir / "current_max", 3000000) or 3000000) // 1000, 3300)
+                    init_mv = ((2 * (vbat_uv // 1000) + 300) // 20) * 20
+                    target_mv = max(min(init_mv, max_mv, 10200), min_mv, 6600)
+                    write_val(tcpm_dir / "voltage_now", target_mv * 1000)
+                    write_val(tcpm_dir / "current_now", max_ma * 1000)
+                    time.sleep(0.3)
+                    # Hand system rails to USBIN bypass while charge pump drives cell
+                    write_val(PM8150B_DIR / "input_suspend", 2)
+                    if write_val(BQ_DIR / "online", 1):
+                        pps_active = True
+                    else:
+                        stop_pps_pump(tcpm_dir)
+                        write_val(PM8150B_DIR / "input_suspend", 0)
+            elif pps_active:
+                bq_on = read_int(BQ_DIR / "online", 0) or 0
+                bq_vbat = read_int(BQ_DIR / "constant_charge_voltage", vbat_uv) or vbat_uv
+                bq_ibus = read_int(BQ_DIR / "current_now", 0) or 0
+                bq_tdie = (read_int(BQ_DIR / "temp", 350) or 350) / 10.0
+
+                if (
+                    not can_pps
+                    or bq_on != 1
+                    or bq_vbat >= 4330000
+                    or bq_tdie >= 75.0
+                ):
+                    stop_pps_pump(tcpm_dir)
+                    if not (limit > 0 and cap >= limit):
+                        write_val(PM8150B_DIR / "input_suspend", 0)
+                    pps_active = False
+                elif tcpm_dir:
+                    min_mv = (read_int(tcpm_dir / "voltage_min", 5000000) or 5000000) // 1000
+                    max_mv = (read_int(tcpm_dir / "voltage_max", 11000000) or 11000000) // 1000
+                    max_ma = min((read_int(tcpm_dir / "current_max", 3000000) or 3000000) // 1000, 3300)
+                    target_ibus_ua = (max_ma - 150) * 1000
+                    if bq_ibus < target_ibus_ua - 150000 and bq_vbat < 4280000:
+                        target_mv = min(target_mv + 20, max_mv, 10200)
+                        write_val(tcpm_dir / "voltage_now", target_mv * 1000)
+                    elif bq_ibus > (max_ma * 1000) or bq_vbat > 4300000:
+                        target_mv = max(target_mv - 20, min_mv, 6600)
+                        write_val(tcpm_dir / "voltage_now", target_mv * 1000)
+
+            time.sleep(1.5 if pps_active else 3.0)
+    finally:
+        if pps_active:
+            stop_pps_pump(find_tcpm_dir())
+            write_val(PM8150B_DIR / "input_suspend", 0)
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
+        print(
+            "Usage: pipa-charge-ctl <status|bypass on|bypass off|limit <60..95|off>|pps <on|off>|daemon>"
+        )
+        return 0
+
+    cmd = sys.argv[1]
+    if cmd == "status":
+        return cmd_status()
+    if os.geteuid() != 0:
+        print("Error: root privileges required (use sudo).", file=sys.stderr)
+        return 1
+
+    if cmd == "bypass" and len(sys.argv) >= 3:
+        arg = sys.argv[2].lower()
+        if arg in ("on", "1", "true"):
+            ok = set_bypass(True)
+            print("Bypass charging enabled (powered directly from USB-C)." if ok else "Failed to enable bypass.")
+            return 0 if ok else 1
+        if arg in ("off", "0", "false"):
+            ok = set_bypass(False)
+            print("Normal charging resumed." if ok else "Failed to disable bypass.")
+            return 0 if ok else 1
+
+    if cmd == "limit" and len(sys.argv) >= 3:
+        cfg = load_config()
+        arg = sys.argv[2].lower()
+        if arg in ("off", "0", "100"):
+            cfg["limit"] = 0
+            save_config(cfg)
+            set_bypass(False)
+            print("Charge limit disabled (charging to 100%).")
+            return 0
+        try:
+            pct = int(arg)
+        except ValueError:
+            print("Invalid limit. Use 60..95 or 'off'.", file=sys.stderr)
+            return 1
+        if not 60 <= pct <= 95:
+            print("Limit must be between 60 and 95 (or 'off').", file=sys.stderr)
+            return 1
+        cfg["limit"] = pct
+        save_config(cfg)
+        print(f"Charge conservation limit set to {pct}%.")
+        return 0
+
+    if cmd == "pps" and len(sys.argv) >= 3:
+        cfg = load_config()
+        arg = sys.argv[2].lower()
+        cfg["pps"] = 1 if arg in ("on", "1", "true") else 0
+        save_config(cfg)
+        if cfg["pps"] == 0:
+            stop_pps_pump(find_tcpm_dir())
+            set_bypass(False)
+        print(f"33W PPS auto charge-pump set to {'on' if cfg['pps'] else 'off'}.")
+        return 0
+
+    if cmd == "daemon":
+        return run_daemon()
+
+    print("Unknown command. Run 'pipa-charge-ctl --help'.", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

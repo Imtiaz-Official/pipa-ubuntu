@@ -1,0 +1,179 @@
+#!/bin/bash
+set -euo pipefail
+
+ENV_FILE="/etc/pipa-firstboot.env"
+[ -f "$ENV_FILE" ] || exit 0
+
+# Load configuration written by Pipa DualBoot Android app / Desktop Studio
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+
+TARGET_USER=""
+
+build_user_groups() {
+    local groups=()
+    local g
+    for g in sudo wheel audio video plugdev render input; do
+        if getent group "$g" >/dev/null 2>&1; then
+            groups+=("$g")
+        fi
+    done
+    local IFS=,
+    echo "${groups[*]}"
+}
+
+detect_fish_shell() {
+    if [[ -x /usr/bin/fish ]]; then
+        echo "/usr/bin/fish"
+    elif [[ -x /bin/fish ]]; then
+        echo "/bin/fish"
+    else
+        echo "/bin/bash"
+    fi
+}
+
+if [[ -n "${PIPA_USERNAME:-}" ]] && [[ "$PIPA_USERNAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+    if id "$PIPA_USERNAME" >/dev/null 2>&1; then
+        TARGET_USER="$PIPA_USERNAME"
+    else
+        OLD_USER=""
+        if id "user" >/dev/null 2>&1; then
+            OLD_USER="user"
+        else
+            OLD_USER="$(awk -F: '$3 >= 1000 && $3 < 60000 { print $1; exit }' /etc/passwd || true)"
+        fi
+        if [[ -n "$OLD_USER" ]]; then
+            usermod -l "$PIPA_USERNAME" -d "/home/$PIPA_USERNAME" -m "$OLD_USER"
+            if getent group "$OLD_USER" >/dev/null 2>&1 && ! getent group "$PIPA_USERNAME" >/dev/null 2>&1; then
+                groupmod -n "$PIPA_USERNAME" "$OLD_USER" || true
+            fi
+            for subf in /etc/subuid /etc/subgid; do
+                if [[ -f "$subf" ]]; then
+                    sed -i "s/^${OLD_USER}:/${PIPA_USERNAME}:/" "$subf" || true
+                fi
+            done
+        else
+            USER_GROUPS="$(build_user_groups)"
+            USER_SHELL="$(detect_fish_shell)"
+            if [[ -n "$USER_GROUPS" ]]; then
+                useradd -m -G "$USER_GROUPS" -s "$USER_SHELL" "$PIPA_USERNAME"
+            else
+                useradd -m -s "$USER_SHELL" "$PIPA_USERNAME"
+            fi
+        fi
+        TARGET_USER="$PIPA_USERNAME"
+    fi
+else
+    if id "user" >/dev/null 2>&1; then
+        TARGET_USER="user"
+    else
+        TARGET_USER="$(awk -F: '$3 >= 1000 && $3 < 60000 { print $1; exit }' /etc/passwd || true)"
+    fi
+fi
+
+if [[ -n "${PIPA_PASSWORD:-}" ]] && [[ -n "$TARGET_USER" ]] && id "$TARGET_USER" >/dev/null 2>&1; then
+    printf '%s:%s\n' "$TARGET_USER" "$PIPA_PASSWORD" | chpasswd
+fi
+
+if [[ -n "${PIPA_ROOT_PASSWORD:-}" ]]; then
+    printf 'root:%s\n' "$PIPA_ROOT_PASSWORD" | chpasswd
+fi
+
+if [[ -n "${PIPA_HOSTNAME:-}" ]] && [[ "$PIPA_HOSTNAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}$ ]]; then
+    printf '%s\n' "$PIPA_HOSTNAME" > /etc/hostname
+    hostname "$PIPA_HOSTNAME" || true
+fi
+
+if [[ -n "${PIPA_TIMEZONE:-}" ]] && [[ -e "/usr/share/zoneinfo/$PIPA_TIMEZONE" ]]; then
+    ln -sf "/usr/share/zoneinfo/$PIPA_TIMEZONE" /etc/localtime
+    printf '%s\n' "$PIPA_TIMEZONE" > /etc/timezone
+fi
+
+# Configure GDM3/GDM autologin (Ubuntu uses /etc/gdm3/custom.conf)
+GDM_CONF_DIR=""
+if [[ -d /etc/gdm3 ]]; then
+    GDM_CONF_DIR="/etc/gdm3"
+elif [[ -d /etc/gdm ]]; then
+    GDM_CONF_DIR="/etc/gdm"
+fi
+
+if [[ -n "$GDM_CONF_DIR" ]]; then
+    if [[ "${PIPA_AUTOLOGIN:-0}" == "1" ]] && [[ -n "$TARGET_USER" ]]; then
+        cat > "${GDM_CONF_DIR}/custom.conf" <<EOF
+[daemon]
+AutomaticLoginEnable=True
+AutomaticLogin=${TARGET_USER}
+
+[security]
+
+[xdmcp]
+
+[chooser]
+
+[debug]
+EOF
+    elif [[ -f "${GDM_CONF_DIR}/custom.conf" ]] && grep -q '^AutomaticLoginEnable=True' "${GDM_CONF_DIR}/custom.conf"; then
+        sed -i 's/^AutomaticLoginEnable=True/AutomaticLoginEnable=False/' "${GDM_CONF_DIR}/custom.conf"
+    fi
+fi
+
+# Ensure GDM greeter has Pad 6 monitors.xml (Debian-gdm or gdm)
+for gdm_user in Debian-gdm gdm; do
+    if id "$gdm_user" >/dev/null 2>&1; then
+        gdm_home="$(getent passwd "$gdm_user" | cut -d: -f6 || true)"
+        if [[ -n "$gdm_home" ]] && [[ ! -f "${gdm_home}/.config/monitors.xml" ]]; then
+            if [[ -f /etc/skel/.config/monitors.xml ]]; then
+                mkdir -p "${gdm_home}/.config"
+                cp /etc/skel/.config/monitors.xml "${gdm_home}/.config/monitors.xml"
+                chmod 755 "${gdm_home}/.config"
+                chmod 644 "${gdm_home}/.config/monitors.xml"
+                chown -R "${gdm_user}:${gdm_user}" "${gdm_home}/.config"
+            fi
+        fi
+        break
+    fi
+done
+
+if [[ -n "${PIPA_WIFI_SSID:-}" ]] && command -v nmcli >/dev/null 2>&1; then
+    mkdir -p /etc/NetworkManager/system-connections
+    CONN_UUID="$(cat /proc/sys/kernel/random/uuid)"
+    CONN_FILE="/etc/NetworkManager/system-connections/pipa-firstboot-wifi.nmconnection"
+    {
+        echo "[connection]"
+        echo "id=${PIPA_WIFI_SSID}"
+        echo "uuid=${CONN_UUID}"
+        echo "type=wifi"
+        echo "autoconnect=true"
+        echo ""
+        echo "[wifi]"
+        echo "mode=infrastructure"
+        echo "ssid=${PIPA_WIFI_SSID}"
+        echo ""
+        if [[ -n "${PIPA_WIFI_PASS:-}" ]]; then
+            echo "[wifi-security]"
+            echo "key-mgmt=wpa-psk"
+            echo "psk=${PIPA_WIFI_PASS}"
+            echo ""
+        fi
+        echo "[ipv4]"
+        echo "method=auto"
+        echo ""
+        echo "[ipv6]"
+        echo "method=auto"
+    } > "$CONN_FILE"
+    chmod 600 "$CONN_FILE"
+fi
+
+# Configure APT-first GNOME Software defaults and Flathub
+if [[ -f /usr/local/bin/pipa-setup-software-stack ]]; then
+    bash /usr/local/bin/pipa-setup-software-stack || true
+fi
+
+# Ensure root filesystem fills the target partition
+ROOT_DEV="$(findmnt -no SOURCE / || true)"
+if [[ -n "$ROOT_DEV" ]] && [[ -b "$ROOT_DEV" ]]; then
+    resize2fs "$ROOT_DEV" || true
+fi
+
+# Wipe secrets once applied
+rm -f "$ENV_FILE"

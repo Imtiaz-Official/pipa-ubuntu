@@ -1,0 +1,9 @@
+# UFS devfreq fast ramp-up (60ms -> 10ms) for interactive storage bursts
+ACTION=="add|change", SUBSYSTEM=="devfreq", KERNEL=="1d84000.ufshc", ATTR{polling_interval}="10"
+
+# UFS LUNs (sda..sdf): low-latency mq-deadline, submitting-CPU completion, 256 KiB readahead
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]", KERNELS=="1d84000.ufshc", ATTR{queue/scheduler}="mq-deadline", ATTR{queue/rq_affinity}="2", ATTR{queue/add_random}="0"
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]", KERNELS=="1d84000.ufshc", ATTR{bdi/read_ahead_kb}="256"
+
+# ZRAM swap device: disable block readahead (kernel swap uses vm.page-cluster)
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="zram[0-9]*", ATTR{queue/read_ahead_kb}="0"

@@ -1,0 +1,26 @@
+# Xiaomi Pad 6 (pipa) libinput device quirks
+
+[Xiaomi Pad 6 Touchscreen]
+MatchName=NVTCapacitiveTouchScreen
+AttrResolutionHint=121x121
+
+[Xiaomi Pad 6 Stylus]
+MatchName=NVTCapacitivePen
+MatchUdevType=tablet
+AttrTabletSmoothing=1
+
+[Xiaomi Pad 6 Nanosic Keyboard]
+MatchName=Nanosic 803 keyboard
+MatchUdevType=keyboard
+MatchBus=i2c
+MatchVendor=0x1234
+MatchProduct=0x5678
+AttrKeyboardIntegration=internal
+
+[Xiaomi Pad 6 Nanosic Touchpad]
+MatchName=Nanosic 803 touchpad
+MatchUdevType=touchpad
+MatchBus=i2c
+MatchVendor=0x1234
+MatchProduct=0x5678
+AttrTPKComboLayout=below

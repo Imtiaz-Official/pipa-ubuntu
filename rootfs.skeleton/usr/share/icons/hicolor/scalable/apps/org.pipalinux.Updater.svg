@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3584e4"/>
+      <stop offset="52%" stop-color="#1c71d8"/>
+      <stop offset="100%" stop-color="#1a5fb4"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="35%" cy="22%" r="70%">
+      <stop offset="0%" stop-color="#99c1f1" stop-opacity="0.45"/>
+      <stop offset="60%" stop-color="#3584e4" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#1a5fb4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="32" y1="24" x2="96" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#dcebff" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="48" y1="40" x2="80" y2="90" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e5f0ff"/>
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#092147" flood-opacity="0.32"/>
+    </filter>
+  </defs>
+
+  <!-- Base drop shadow rim -->
+  <rect x="10" y="14" width="108" height="108" rx="28" fill="#0d2b5c" opacity="0.28"/>
+  <!-- Squircle background -->
+  <rect x="10" y="10" width="108" height="108" rx="28" fill="url(#bg)"/>
+  <rect x="10" y="10" width="108" height="108" rx="28" fill="url(#glow)"/>
+  <!-- Subtle top specular border -->
+  <rect x="11" y="11" width="106" height="106" rx="27" fill="none" stroke="#ffffff" stroke-opacity="0.24" stroke-width="2"/>
+
+  <!-- Translucent inner tablet bezel silhouette -->
+  <rect x="24" y="20" width="80" height="88" rx="14" fill="#ffffff" fill-opacity="0.10" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>
+
+  <!-- Modern circular sync halo + upward OTA arrow -->
+  <g filter="url(#softShadow)">
+    <path d="M 64 31 A 33 33 0 1 1 34.4 78.6"
+          fill="none" stroke="url(#ring)" stroke-width="7.5" stroke-linecap="round"/>
+    <path d="M 33.2 52.8 A 33 33 0 0 1 51.5 33.5"
+          fill="none" stroke="#8ff0a4" stroke-width="7.5" stroke-linecap="round"/>
+
+    <!-- Centered crisp upward arrow -->
+    <path d="M 64 44 L 64 81"
+          fill="none" stroke="url(#accent)" stroke-width="8" stroke-linecap="round"/>
+    <path d="M 49.5 58.5 L 64 43 L 78.5 58.5"
+          fill="none" stroke="url(#accent)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

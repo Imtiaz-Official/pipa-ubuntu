@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euo pipefail
+
+# Wait for iio-sensor-proxy async libssc/QRTR accelerometer discovery to finish
+has_accel=""
+for _ in $(seq 1 40); do
+    out="$(gdbus call --system --dest net.hadess.SensorProxy \
+        --object-path /net/hadess/SensorProxy \
+        --method org.freedesktop.DBus.Properties.Get \
+        net.hadess.SensorProxy HasAccelerometer 2>/dev/null || true)"
+    if [[ "$out" == *"true"* ]]; then
+        has_accel=1
+        break
+    fi
+    sleep 0.25
+done
+
+[[ -n "$has_accel" ]] || exit 0
+sleep 0.3
+
+# If a graphical session already claimed ClaimAccelerometer() before libssc
+# finished probing, both orientation and tilt stay 'undefined'. Briefly cycling
+# orientation-lock forces GNOME Shell and screen-rotate to re-claim cleanly.
+props="$(gdbus call --system --dest net.hadess.SensorProxy \
+    --object-path /net/hadess/SensorProxy \
+    --method org.freedesktop.DBus.Properties.GetAll \
+    net.hadess.SensorProxy 2>/dev/null || true)"
+if [[ "$props" != *"'AccelerometerOrientation': <'undefined'>"* ]] || \
+   [[ "$props" != *"'AccelerometerTilt': <'undefined'>"* ]]; then
+    exit 0
+fi
+
+for bus in /run/user/*/bus; do
+    [[ -S "$bus" ]] || continue
+    uid="$(stat -c '%u' "$(dirname "$bus")")"
+    [[ "$uid" -ge 1000 ]] || continue
+    uname="$(getent passwd "$uid" | cut -d: -f1)"
+    [[ -n "$uname" ]] || continue
+    locked="$(runuser -u "$uname" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" \
+        gsettings get org.gnome.settings-daemon.peripherals.touchscreen orientation-lock 2>/dev/null || true)"
+    if [[ "$locked" == "false" ]]; then
+        runuser -u "$uname" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" \
+            gsettings set org.gnome.settings-daemon.peripherals.touchscreen orientation-lock true 2>/dev/null || true
+        sleep 0.2
+        runuser -u "$uname" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" \
+            gsettings set org.gnome.settings-daemon.peripherals.touchscreen orientation-lock false 2>/dev/null || true
+    fi
+done

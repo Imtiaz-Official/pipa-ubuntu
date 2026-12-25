@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.pipa-controls"
+          path="/org/gnome/shell/extensions/pipa-controls/">
+    <key name="refresh-mode" type="s">
+      <default>'manual'</default>
+      <summary>Display refresh rate mode</summary>
+      <description>Selected refresh rate mode: 'manual', '60', '90', '120', '144', or 'auto' (Dynamic Auto).</description>
+    </key>
+    <key name="charge-limit-pct" type="i">
+      <range min="60" max="95"/>
+      <default>80</default>
+      <summary>Battery charge limit percentage</summary>
+      <description>Target conservation charge limit percentage passed to pipa-charge-ctl when the limit toggle is enabled.</description>
+    </key>
+    <key name="poll-interval-seconds" type="i">
+      <range min="2" max="60"/>
+      <default>5</default>
+      <summary>Battery telemetry refresh interval</summary>
+      <description>Seconds between battery power and charge-state polls while idle.</description>
+    </key>
+  </schema>
+</schemalist>

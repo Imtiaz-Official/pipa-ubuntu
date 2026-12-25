@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- Outer obsidian sapphire squircle -->
+    <linearGradient id="squircleBg" x1="48" y1="24" x2="464" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1A243B" />
+      <stop offset="48%" stop-color="#0C1220" />
+      <stop offset="100%" stop-color="#050811" />
+    </linearGradient>
+
+    <!-- Specular rim highlight -->
+    <linearGradient id="rimGrad" x1="36" y1="36" x2="476" y2="476" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.85" />
+      <stop offset="40%" stop-color="#6366F1" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#1E293B" stop-opacity="0.9" />
+    </linearGradient>
+
+    <!-- Ambient back-glow -->
+    <radialGradient id="ambientGlow" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.42" />
+      <stop offset="55%" stop-color="#6366F1" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#050811" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Brushed aluminum tablet frame -->
+    <linearGradient id="chassisGrad" x1="72" y1="114" x2="440" y2="398" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFC" />
+      <stop offset="42%" stop-color="#94A3B8" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+
+    <!-- Slot A (HyperOS / Android Aurora Emerald-Teal) -->
+    <linearGradient id="slotAGrad" x1="88" y1="136" x2="280" y2="376" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399" />
+      <stop offset="55%" stop-color="#059669" />
+      <stop offset="100%" stop-color="#064E3B" />
+    </linearGradient>
+
+    <!-- Slot B (Linux Sapphire-Cobalt) -->
+    <linearGradient id="slotBGrad" x1="230" y1="136" x2="424" y2="376" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#1E3A8A" />
+    </linearGradient>
+
+    <!-- Glass diagonal highlight -->
+    <linearGradient id="glassSheen" x1="88" y1="136" x2="380" y2="330" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34" />
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.07" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+
+    <clipPath id="screenClip">
+      <rect x="90" y="138" width="332" height="236" rx="26" />
+    </clipPath>
+  </defs>
+
+  <!-- Outer Squircle -->
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#squircleBg)" />
+  <rect x="20" y="20" width="472" height="472" rx="112" stroke="url(#rimGrad)" stroke-width="6" />
+
+  <!-- Soft Backlight Aura -->
+  <circle cx="256" cy="256" r="210" fill="url(#ambientGlow)" />
+
+  <!-- Xiaomi Pad 6 Metal Chassis -->
+  <rect x="72" y="120" width="368" height="272" rx="38" fill="url(#chassisGrad)" />
+  <rect x="79" y="127" width="354" height="258" rx="33" fill="#060912" />
+
+  <!-- Dual-Boot Split Screen -->
+  <g clip-path="url(#screenClip)">
+    <!-- Slot B Linux Blue base -->
+    <rect x="90" y="138" width="332" height="236" fill="url(#slotBGrad)" />
+
+    <!-- Slot A S-Curve Dynamic Diagonal Half -->
+    <path d="M90 138 H292 C264 218, 248 294, 218 374 H90 Z" fill="url(#slotAGrad)" />
+
+    <!-- Soft glow seam -->
+    <path d="M292 136 C264 218, 248 294, 218 376" stroke="#38BDF8" stroke-width="16" stroke-opacity="0.35" stroke-linecap="round" />
+    <path d="M292 136 C264 218, 248 294, 218 376" stroke="#F8FAFC" stroke-width="8" stroke-opacity="0.95" stroke-linecap="round" />
+
+    <!-- Top Glass Sheen -->
+    <polygon points="90,138 422,138 422,220 90,300" fill="url(#glassSheen)" />
+
+    <!-- Minimalist Android Dome Icon (Left / Slot A) -->
+    <g transform="translate(136, 224)" fill="#ECFDF5" fill-opacity="0.95">
+      <line x1="18" y1="2" x2="11" y2="-11" stroke="#ECFDF5" stroke-width="6.5" stroke-linecap="round" />
+      <line x1="48" y1="2" x2="55" y2="-11" stroke="#ECFDF5" stroke-width="6.5" stroke-linecap="round" />
+      <path d="M6 34 C6 15, 20 3, 33 3 C46 3, 60 15, 60 34 Z" />
+      <circle cx="23" cy="21" r="4" fill="#059669" />
+      <circle cx="43" cy="21" r="4" fill="#059669" />
+      <rect x="6" y="38" width="54" height="22" rx="7" fill-opacity="0.88" />
+    </g>
+
+    <!-- Minimalist Linux Tux Penguin Icon (Right / Slot B) -->
+    <g transform="translate(294, 202)">
+      <!-- Dark navy outer silhouette + crisp white rim glow -->
+      <path
+        d="M44 6 C30 6 22 16 22 30 C22 40 16 54 11 66 C8 74 14 82 22 82 L66 82 C74 82 80 74 77 66 C72 54 66 40 66 30 C66 16 58 6 44 6 Z"
+        fill="#0F172A"
+        stroke="#F0F9FF"
+        stroke-width="3.5"
+        stroke-linejoin="round"
+      />
+      <!-- White belly patch -->
+      <ellipse cx="44" cy="59" rx="17" ry="19" fill="#F8FAFC" />
+      <!-- Crisp eyes -->
+      <circle cx="37" cy="24" r="4.2" fill="#F8FAFC" />
+      <circle cx="51" cy="24" r="4.2" fill="#F8FAFC" />
+      <circle cx="38" cy="24" r="1.8" fill="#0F172A" />
+      <circle cx="50" cy="24" r="1.8" fill="#0F172A" />
+      <!-- Warm amber beak -->
+      <path d="M36 32 Q44 41 52 32 Q44 29 36 32 Z" fill="#FBBF24" />
+      <!-- Warm amber webbed feet -->
+      <ellipse cx="30" cy="84" rx="11" ry="5.5" fill="#FBBF24" />
+      <ellipse cx="58" cy="84" rx="11" ry="5.5" fill="#FBBF24" />
+    </g>
+  </g>
+
+  <!-- Centered Top Landscape Camera Sensor -->
+  <circle cx="256" cy="132" r="4" fill="#334155" />
+</svg>

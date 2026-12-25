@@ -1,0 +1,46 @@
+[package]
+name = "pipa-dualboot-studio"
+version = "2.0.0"
+description = "Zero-TWRP Dual-Boot Installer for Xiaomi Pad 6 (pipa) — Android + Ubuntu 26.04"
+authors = ["Imtiaz-Official"]
+edition = "2021"
+
+[lib]
+name = "pipa_dualboot_studio_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+# Used by production builds / `tauri build` so assets embed directly instead of devUrl
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream", "json"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+crc32fast = "1"
+sha2 = "0.10"
+base64 = "0.22"
+chrono = "0.4"
+regex = "1"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_Devices_Communication",
+    "Win32_Security",
+    "Win32_Graphics_Dwm",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

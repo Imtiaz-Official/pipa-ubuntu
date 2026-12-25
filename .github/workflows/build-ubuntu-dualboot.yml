@@ -1,0 +1,619 @@
+name: Build Ubuntu GNOME + Kernel + U-Boot + DualBoot APK
+run-name: "Ubuntu ${{ inputs.ubuntu_version || '26.04' }} GNOME · Pad 6 (${{ github.event_name }})"
+
+permissions:
+  contents: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      ubuntu_version:
+        description: "Target Ubuntu version (e.g. 26.04)"
+        required: false
+        default: "26.04"
+        type: string
+      force_build:
+        description: "Build even if nothing changed since last release"
+        required: false
+        default: true
+        type: boolean
+  schedule:
+    # Weekly check (Sunday 05:00 UTC) for Ubuntu base image, package, or builder updates
+    - cron: "0 5 * * 0"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      ubuntu_version: ${{ steps.meta.outputs.ubuntu_version }}
+      ubuntu_digest: ${{ steps.meta.outputs.ubuntu_digest }}
+      pkg_sha: ${{ steps.meta.outputs.pkg_sha }}
+      builder_sha: ${{ steps.meta.outputs.builder_sha }}
+      should_build: ${{ steps.meta.outputs.should_build }}
+      reason: ${{ steps.meta.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Resolve Ubuntu version and upstream changes
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQ_VERSION: ${{ inputs.ubuntu_version || '26.04' }}
+          FORCE_BUILD: ${{ inputs.force_build || 'false' }}
+        run: |
+          set -euo pipefail
+          resolved_ver="${REQ_VERSION:-26.04}"
+          if [ "$resolved_ver" = "auto" ] || [ -z "$resolved_ver" ]; then
+            resolved_ver="26.04"
+          fi
+
+          ubuntu_digest="$(python3 - "$resolved_ver" <<'PY' || echo 'unknown'
+          import json, sys, urllib.request
+          v = sys.argv[1]
+          try:
+              with urllib.request.urlopen(f"https://hub.docker.com/v2/repositories/library/ubuntu/tags/{v}", timeout=10) as r:
+                  d = json.load(r)
+              dig = str(d.get("digest") or "")
+              print(dig.replace("sha256:", "")[:16] or "unknown")
+          except Exception:
+              print("unknown")
+          PY
+          )"
+          pkg_sha="$(git ls-remote https://github.com/Imtiaz-Official/pipa-fedora-packages.git refs/heads/main | awk '{print substr($1,1,12)}')"
+          builder_sha="${GITHUB_SHA::12}"
+          stamp="pkg=${pkg_sha} builder=${builder_sha} ubuntu=${resolved_ver}@${ubuntu_digest}"
+
+          last_body="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.body // ""' 2>/dev/null || true)"
+          last_stamp="$(printf '%s\n' "$last_body" | sed -n 's/^Upstream-Stamp: *//p' | head -n 1 || true)"
+
+          should_build="false"
+          reason="no changes since last release"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${FORCE_BUILD}" = "true" ]; then
+            should_build="true"
+            reason="manual dispatch"
+          elif [ "$stamp" != "$last_stamp" ]; then
+            should_build="true"
+            reason="upstream update detected (${stamp})"
+          fi
+
+          {
+            echo "ubuntu_version=${resolved_ver}"
+            echo "ubuntu_digest=${ubuntu_digest}"
+            echo "pkg_sha=${pkg_sha}"
+            echo "builder_sha=${builder_sha}"
+            echo "should_build=${should_build}"
+            echo "reason=${reason}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Pipa Ubuntu Build Plan"
+            echo "| Setting | Value |"
+            echo "|---|---|"
+            echo "| Ubuntu Version | **Ubuntu ${resolved_ver}** |"
+            echo "| Trigger | \`${GITHUB_EVENT_NAME}\` (${reason}) |"
+            echo "| Should Build | \`${should_build}\` |"
+            echo "| \`pipa-fedora-packages\` | \`${pkg_sha}\` |"
+            echo "| \`pipa-ubuntu\` | \`${builder_sha}\` |"
+            echo "| Container Digest | \`ubuntu:${resolved_ver}@${ubuntu_digest}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-kernel:
+    needs: [prepare]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      kernel_evr: ${{ steps.kmeta.outputs.kernel_evr }}
+    steps:
+      - name: Checkout Imtiaz-Official/pipa-ubuntu
+        uses: actions/checkout@v6
+        with:
+          path: builder
+
+      - name: Checkout Imtiaz-Official/pipa-fedora-packages
+        uses: actions/checkout@v6
+        with:
+          repository: Imtiaz-Official/pipa-fedora-packages
+          path: pkg
+
+      - name: Checkout rr1111/linux-pipa (pinned commit)
+        uses: actions/checkout@v6
+        with:
+          repository: rr1111/linux-pipa
+          ref: 4e4b30b6533c498a2a87061e455330afa20dd3b6
+          fetch-depth: 1
+          path: linux-pipa
+
+      - name: Build patched kernel .deb packages natively on ARM64
+        env:
+          UBUNTU_VER: ${{ needs.prepare.outputs.ubuntu_version }}
+        run: |
+          mkdir -p local-kernel-debs
+          chmod +x builder/.github/scripts/build-kernel-debs.sh
+          docker run --rm \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -e SKIP_FLASHER_HOOK=1 \
+            -v "$(pwd)/builder:/builder:ro" \
+            -v "$(pwd)/pkg:/pkg:ro" \
+            -v "$(pwd)/linux-pipa:/src" \
+            -v "$(pwd)/local-kernel-debs:/out" \
+            "ubuntu:${UBUNTU_VER}" /bin/bash /builder/.github/scripts/build-kernel-debs.sh /pkg /src /out /builder
+
+      - name: Record Kernel EVR
+        id: kmeta
+        run: |
+          if [ -s local-kernel-debs/.kernel_evr ]; then
+            evr="$(cat local-kernel-debs/.kernel_evr)"
+            rm -f local-kernel-debs/.kernel_evr
+          else
+            kdeb="$(ls -1 local-kernel-debs/linux-image-*.deb | head -n 1)"
+            evr="$(dpkg-deb -f "$kdeb" Version)"
+          fi
+          echo "kernel_evr=${evr}" >> "$GITHUB_OUTPUT"
+          echo "Built **kernel-pipa \`${evr}\`** on **Ubuntu ${{ needs.prepare.outputs.ubuntu_version }}**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload local-kernel-debs artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: local-kernel-debs
+          path: local-kernel-debs/*.deb
+
+  build-debs:
+    needs: [prepare]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout Imtiaz-Official/pipa-ubuntu
+        uses: actions/checkout@v6
+        with:
+          path: builder
+
+      - name: Checkout Imtiaz-Official/pipa-fedora-packages
+        uses: actions/checkout@v6
+        with:
+          repository: Imtiaz-Official/pipa-fedora-packages
+          path: pkg
+
+      - name: Build pipa support .deb packages natively on ARM64
+        env:
+          UBUNTU_VER: ${{ needs.prepare.outputs.ubuntu_version }}
+        run: |
+          mkdir -p local-pipa-debs
+          chmod +x builder/.github/scripts/build-pipa-debs.sh
+          docker run --rm \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -v "$(pwd)/builder:/builder:ro" \
+            -v "$(pwd)/pkg:/pkg:ro" \
+            -v "$(pwd)/local-pipa-debs:/out" \
+            "ubuntu:${UBUNTU_VER}" /bin/bash /builder/.github/scripts/build-pipa-debs.sh /pkg /builder /out
+
+      - name: Upload local-pipa-debs artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: local-pipa-debs
+          path: local-pipa-debs/*.deb
+
+  build-libcamera:
+    needs: [prepare]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      libcamera_evr: ${{ steps.lmeta.outputs.libcamera_evr }}
+    steps:
+      - name: Checkout Imtiaz-Official/pipa-fedora-packages
+        uses: actions/checkout@v6
+        with:
+          repository: Imtiaz-Official/pipa-fedora-packages
+          path: pkg
+
+      - name: Checkout Imtiaz-Official/pipa-ubuntu
+        uses: actions/checkout@v6
+        with:
+          path: builder
+
+      - name: Build patched libcamera .deb packages natively on ARM64
+        env:
+          UBUNTU_VER: ${{ needs.prepare.outputs.ubuntu_version }}
+        run: |
+          mkdir -p local-libcamera-debs
+          chmod +x builder/.github/scripts/build-libcamera-debs.sh
+          docker run --rm \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -v "$(pwd)/pkg:/pkg:ro" \
+            -v "$(pwd)/builder:/builder:ro" \
+            -v "$(pwd)/local-libcamera-debs:/out" \
+            "ubuntu:${UBUNTU_VER}" /bin/bash /builder/.github/scripts/build-libcamera-debs.sh /pkg /out /builder
+
+      - name: Record libcamera EVR
+        id: lmeta
+        run: |
+          if [ -s local-libcamera-debs/.libcamera_evr ]; then
+            evr="$(cat local-libcamera-debs/.libcamera_evr)"
+            rm -f local-libcamera-debs/.libcamera_evr
+          else
+            ldeb="$(ls -1 local-libcamera-debs/libcamera*.deb | head -n 1)"
+            evr="$(dpkg-deb -f "$ldeb" Version)"
+          fi
+          echo "libcamera_evr=${evr}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload local-libcamera-debs artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: local-libcamera-debs
+          path: local-libcamera-debs/*.deb
+
+  build-uboot:
+    needs: [prepare]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Shallow clone mainline U-Boot
+        uses: actions/checkout@v6
+        with:
+          repository: u-boot/u-boot
+          fetch-depth: 1
+          path: u-boot
+
+      - name: Build u-boot-pipa.img (SM8250 Xiaomi Pad 6)
+        env:
+          UBUNTU_VER: ${{ needs.prepare.outputs.ubuntu_version }}
+        run: |
+          mkdir -p out
+          docker run --rm \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -v "$(pwd)/u-boot:/u-boot" \
+            -v "$(pwd)/out:/out" \
+            "ubuntu:${UBUNTU_VER}" bash -c '
+              set -euo pipefail
+              cd /u-boot
+              apt-get update
+              apt-get install -y \
+                gcc make bison flex bc libssl-dev libgnutls28-dev device-tree-compiler \
+                swig python3-dev python3-setuptools python3-pyelftools mkbootimg gzip uuid-dev xxd
+              make qcom_defconfig qcom-phone.config
+              ./scripts/config --set-str DEFAULT_DEVICE_TREE "qcom/sm8250-xiaomi-pipa" --set-val TEXT_BASE 0x80000000
+              make olddefconfig
+              make -j"$(nproc)"
+              gzip -c u-boot-nodtb.bin > u-boot-nodtb.bin.gz
+              cat u-boot-nodtb.bin.gz dts/upstream/src/arm64/qcom/sm8250-xiaomi-pipa.dtb > u-boot-dtb
+              mkbootimg \
+                --header_version 0 \
+                --kernel_offset 0x00008000 \
+                --base 0x00000000 \
+                --ramdisk_offset 0x01000000 \
+                --second_offset 0x00f00000 \
+                --tags_offset 0x00000100 \
+                --pagesize 4096 \
+                --kernel u-boot-dtb \
+                -o /out/u-boot-pipa.img
+            '
+
+      - name: Upload u-boot-pipa artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: u-boot-pipa
+          path: out/u-boot-pipa.img
+
+  build-dualboot-apk:
+    needs: [prepare]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Build PipaDualBootSwitcher APK
+        run: |
+          cd dualboot-apk
+          chmod +x gradlew
+          ./gradlew assembleDebug --console=plain
+          cp app/build/outputs/apk/debug/app-debug.apk ../PipaDualBootSwitcher.apk
+
+      - name: Upload DualBoot APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dualboot-apk
+          path: PipaDualBootSwitcher.apk
+
+  build-installer-boot:
+    needs: [prepare, build-kernel]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download patched kernel .deb packages
+        uses: actions/download-artifact@v8
+        with:
+          name: local-kernel-debs
+          path: local-debs
+
+      - name: Build RAM-only pipa-installer-boot.img and PipaDualBoot-Installer.zip
+        env:
+          UBUNTU_VER: ${{ needs.prepare.outputs.ubuntu_version }}
+        run: |
+          mkdir -p out bundle
+          docker run --rm \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -v "$(pwd):/src" \
+            -v "$(pwd)/local-debs:/debs:ro" \
+            -v "$(pwd)/out:/out" \
+            "ubuntu:${UBUNTU_VER}" bash -c '
+              set -euo pipefail
+              apt-get update
+              apt-get install -y \
+                gcc libc6-dev busybox-static gdisk e2fsprogs dosfstools \
+                util-linux cpio zstd mkbootimg dpkg parted
+              bash /src/installer/build-installer-boot.sh \
+                --deb-dir /debs \
+                --out /out/pipa-installer-boot.img
+            '
+          cp out/pipa-installer-boot.img bundle/
+          cp installer/pipa-dualboot.py installer/install-dualboot.bat installer/install-dualboot.sh bundle/
+          chmod +x bundle/install-dualboot.sh bundle/pipa-dualboot.py
+          (cd bundle && zip -r ../out/PipaDualBoot-Installer.zip .)
+          ls -lh out/
+
+      - name: Upload Zero-TWRP Installer artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: zero-twrp-installer
+          path: |
+            out/pipa-installer-boot.img
+            out/PipaDualBoot-Installer.zip
+
+  build-desktop-studio:
+    needs: [prepare]
+    if: needs.prepare.outputs.should_build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: ubuntu-latest
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux Tauri WebKit/OpenSSL deps
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+
+      - name: Build Pipa Dual-Boot Studio
+        run: |
+          cd installer/desktop
+          npm ci
+          npx tauri build --features custom-protocol
+
+      - name: Collect desktop installer binaries
+        shell: bash
+        run: |
+          mkdir -p out-studio
+          if [ "${{ matrix.platform }}" = "windows" ]; then
+            cp installer/desktop/src-tauri/target/release/pipa-dualboot-studio.exe out-studio/PipaDualBootStudio-Windows-Portable.exe
+            if [ -f installer/desktop/src-tauri/target/release/WebView2Loader.dll ]; then
+              cp installer/desktop/src-tauri/target/release/WebView2Loader.dll out-studio/WebView2Loader.dll
+            fi
+            nsis_exe=$(ls -1 installer/desktop/src-tauri/target/release/bundle/nsis/*.exe 2>/dev/null | head -n 1 || true)
+            [ -n "$nsis_exe" ] && cp "$nsis_exe" out-studio/PipaDualBootStudio-Windows-Setup.exe || true
+          else
+            appimg=$(ls -1 installer/desktop/src-tauri/target/release/bundle/appimage/*.AppImage 2>/dev/null | head -n 1 || true)
+            [ -n "$appimg" ] && cp "$appimg" out-studio/PipaDualBootStudio-Linux-x86_64.AppImage || true
+            deb=$(ls -1 installer/desktop/src-tauri/target/release/bundle/deb/*.deb 2>/dev/null | head -n 1 || true)
+            [ -n "$deb" ] && cp "$deb" out-studio/PipaDualBootStudio-Linux-amd64.deb || true
+          fi
+          ls -lh out-studio/
+
+      - name: Upload desktop studio artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-studio-${{ matrix.platform }}
+          path: out-studio/*
+
+  build-ubuntu-image:
+    needs: [prepare, build-kernel, build-debs, build-libcamera]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download patched kernel .deb packages
+        uses: actions/download-artifact@v8
+        with:
+          name: local-kernel-debs
+          path: local-debs
+
+      - name: Download pipa support .deb packages
+        uses: actions/download-artifact@v8
+        with:
+          name: local-pipa-debs
+          path: local-debs
+
+      - name: Download patched libcamera .deb packages
+        uses: actions/download-artifact@v8
+        with:
+          name: local-libcamera-debs
+          path: local-debs
+
+      - name: Build builder container (Ubuntu ${{ needs.prepare.outputs.ubuntu_version }})
+        env:
+          UBUNTU_VER: ${{ needs.prepare.outputs.ubuntu_version }}
+        run: docker build --build-arg "UBUNTU_VERSION=${UBUNTU_VER}" . -t pipa-ubuntu-builder
+
+      - name: Build Ubuntu ${{ needs.prepare.outputs.ubuntu_version }} GNOME image
+        env:
+          UBUNTU_VER: ${{ needs.prepare.outputs.ubuntu_version }}
+        run: |
+          mkdir -p images
+          docker run --privileged --rm \
+            -e "UBUNTU_VERSION=${UBUNTU_VER}" \
+            -v "$(pwd)/local-debs:/build/local-debs:ro" \
+            -v "$(pwd)/images:/build/images" \
+            -v "/dev:/dev" \
+            pipa-ubuntu-builder
+
+      - name: Prepare GNOME release assets (full unsplit archive)
+        env:
+          UBUNTU_VER: ${{ needs.prepare.outputs.ubuntu_version }}
+        run: |
+          mkdir -p release-files
+          zip_file=$(ls -1 images/pipa-ubuntu-${UBUNTU_VER}-gnome-*.zip | head -n 1)
+          base_zip=$(basename "$zip_file")
+          img_dir="${zip_file%.zip}"
+          cp "$img_dir/boot.img" release-files/boot-gnome.img
+          size_bytes=$(stat -c%s "$zip_file")
+          echo "Ubuntu ${UBUNTU_VER} GNOME zip size: ${size_bytes} bytes"
+          if [ "$size_bytes" -le 2140000000 ]; then
+            cp "$zip_file" "release-files/${base_zip}"
+          else
+            # GitHub Releases caps single assets at 2 GiB (2147483648 bytes);
+            # repack as a single full .tar.zst instead of splitting.
+            tar -C "$img_dir" -cf - boot.img root.img | zstd -T0 -15 -o "release-files/${base_zip%.zip}.tar.zst"
+          fi
+          ls -lh release-files
+
+      - name: Upload Ubuntu image artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ubuntu-image
+          path: release-files/*
+
+  release:
+    needs: [prepare, build-kernel, build-debs, build-libcamera, build-uboot, build-dualboot-apk, build-installer-boot, build-desktop-studio, build-ubuntu-image]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Prepare dynamic changelog & SHA-256 checksums
+        id: meta
+        shell: bash
+        env:
+          UBUNTU_VER: ${{ needs.prepare.outputs.ubuntu_version }}
+          UBUNTU_DIGEST: ${{ needs.prepare.outputs.ubuntu_digest }}
+          PKG_SHA: ${{ needs.prepare.outputs.pkg_sha }}
+          BUILDER_SHA: ${{ needs.prepare.outputs.builder_sha }}
+          KERNEL_EVR: ${{ needs.build-kernel.outputs.kernel_evr }}
+          LIBCAMERA_EVR: ${{ needs.build-libcamera.outputs.libcamera_evr }}
+        run: |
+          date_tag="$(date +'%Y%m%d-%H%M')"
+          tag="u${UBUNTU_VER}-gnome-${date_tag}"
+          echo "date=${date_tag}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+          mkdir -p ota-dist
+          chmod +x .github/scripts/build-ota-overlay.sh .github/scripts/generate-ota-manifest.py
+          .github/scripts/build-ota-overlay.sh rootfs.skeleton ota-dist/pipa-ota-overlay.tar.gz
+          cp dist/*.deb ota-dist/
+
+          libcam_sha="$(gh api "repos/Imtiaz-Official/pipa-fedora-packages/commits?path=libcamera&per_page=1" --jq '.[0].sha // ""' 2>/dev/null | cut -c1-12 || true)"
+          python3 .github/scripts/generate-ota-manifest.py \
+            --dist-dir ota-dist \
+            --out ota-dist/ota-manifest.json \
+            --tag "ota-latest" \
+            --ubuntu-version "${UBUNTU_VER}" \
+            --builder-sha "${BUILDER_SHA}" \
+            --pkg-sha "${PKG_SHA}" \
+            --libcamera-sha "${libcam_sha}" \
+            --kernel-evr "${KERNEL_EVR}" \
+            --libcamera-evr "${LIBCAMERA_EVR}"
+
+          (
+            cd dist
+            sha256sum * > SHA256SUMS.txt
+          )
+
+          prev_tag=$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2>/dev/null || true)
+          if [ -n "$prev_tag" ]; then
+            commits=$(git log "${prev_tag}..HEAD" --pretty=format:"- %s (%h)" --no-merges | head -n 50)
+            compare_line="Full Diff: https://github.com/${{ github.repository }}/compare/${prev_tag}...${tag}"
+          else
+            commits=$(git log -n 30 --pretty=format:"- %s (%h)" --no-merges)
+            compare_line=""
+          fi
+
+          {
+            echo "Automated CI build for Xiaomi Pad 6 (\`pipa\`) — **Ubuntu ${UBUNTU_VER} GNOME**."
+            echo ""
+            echo "Upstream-Stamp: pkg=${PKG_SHA} builder=${BUILDER_SHA} ubuntu=${UBUNTU_VER}@${UBUNTU_DIGEST}"
+            echo ""
+            echo "### Version Manifest"
+            echo "- **Ubuntu OS:** Ubuntu ${UBUNTU_VER} (GNOME Wayland)"
+            echo "- **Kernel:** \`kernel-pipa ${KERNEL_EVR}\`"
+            echo "- **libcamera:** \`${LIBCAMERA_EVR}\`"
+            echo "- **Desktop Utility:** Pipa Dual-Boot Studio v2.0"
+            echo ""
+            echo "### What Changed"
+            echo "$commits"
+            [ -n "$compare_line" ] && echo "" && echo "$compare_line"
+            echo ""
+            echo "### Included Components"
+            echo "- **Pipa Dual-Boot Studio v2.0** (\`PipaDualBootStudio-Windows-Setup.exe\`, \`Portable.exe\`, \`.AppImage\`, \`.deb\`) — Native Tauri v2 + Rust desktop installer & recovery utility."
+            echo "- **Zero-TWRP RAM Agent & CLI (\`PipaDualBoot-Installer.zip\` + \`pipa-installer-boot.img\`):** USB gadget probe/backup/repartition/first-boot provisioning."
+            echo "- **Ubuntu ${UBUNTU_VER} GNOME** (\`boot-gnome.img\` + full unsplit \`pipa-ubuntu-${UBUNTU_VER}-gnome-*.zip\` / \`.tar.zst\`) with \`cma=384M\`, \`libcamera\` (\`${LIBCAMERA_EVR}\`), USB serial console (\`ttyGS0\`), \`ibus\` Wayland OSK fix, and \`ssc-accel\` rotation."
+            echo "- **Kernel \`kernel-pipa ${KERNEL_EVR}\`**, **\`PipaDualBootSwitcher.apk\`**, and **\`u-boot-pipa.img\`**."
+            echo ""
+            echo "### SHA-256 Checksums"
+            echo "\`\`\`text"
+            cat dist/SHA256SUMS.txt
+            echo "\`\`\`"
+          } > release_body.md
+
+          {
+            echo "## Released: \`${tag}\`"
+            echo "- **Ubuntu Version:** Ubuntu ${UBUNTU_VER}"
+            echo "- **Kernel:** \`${KERNEL_EVR}\`"
+            echo "- **libcamera:** \`${LIBCAMERA_EVR}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2.6.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Ubuntu ${{ needs.prepare.outputs.ubuntu_version }} GNOME · Kernel ${{ needs.build-kernel.outputs.kernel_evr }} (${{ steps.meta.outputs.date }})
+          body_path: release_body.md
+          generate_release_notes: true
+          make_latest: true
+          files: dist/*
+          draft: false
+
+      - name: Sync .deb packages and OTA overlay to rolling ota-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          (cd ota-dist && sha256sum * > SHA256SUMS.txt)
+          if ! gh release view ota-latest >/dev/null 2>&1; then
+            gh release create ota-latest --prerelease --title "Pipa Ubuntu OTA Latest" --notes "Rolling OTA channel (.deb packages + userspace overlay) synced from ${{ steps.meta.outputs.tag }}"
+          else
+            # Remove stale .deb packages so only the latest set lives on ota-latest
+            for old_asset in $(gh release view ota-latest --json assets --jq '.assets[].name | select(endswith(".deb"))'); do
+              gh release delete-asset ota-latest "$old_asset" -y || true
+            done
+          fi
+          gh release upload ota-latest ota-dist/* --clobber
+          gh release edit ota-latest --prerelease --notes "Rolling OTA channel (.deb packages + userspace overlay) synced from ${GITHUB_REF_NAME} / ${{ steps.meta.outputs.tag }} (kernel-pipa ${{ needs.build-kernel.outputs.kernel_evr }})."

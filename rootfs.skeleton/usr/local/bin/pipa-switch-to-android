@@ -1,0 +1,146 @@
+#!/bin/bash
+set -euo pipefail
+
+# Safely switch active A/B boot slot back to the Android slot on Xiaomi Pad 6 (pipa).
+
+show_err() {
+    local msg="$1"
+    if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v zenity >/dev/null 2>&1; then
+        zenity --error --title="Reboot to Android" --text="$msg" 2>/dev/null || true
+    fi
+    echo "$msg" >&2
+}
+
+detect_current_slot() {
+    local out=""
+    local flag
+    for flag in -c -a; do
+        out="$(qbootctl "$flag" 2>/dev/null || true)"
+        if [[ "$out" =~ (^|[[:space:]:])_?([ab])[[:space:]]*$ ]]; then
+            echo "${BASH_REMATCH[2]}"
+            return 0
+        fi
+    done
+
+    if [[ -r /proc/cmdline ]]; then
+        local cmdline
+        cmdline="$(cat /proc/cmdline 2>/dev/null || true)"
+        if [[ "$cmdline" =~ slot_suffix=_([ab]) ]]; then
+            echo "${BASH_REMATCH[1]}"
+            return 0
+        fi
+    fi
+
+    # Dual-boot layout invariant: Android occupies Slot A (`boot_a`), Fedora occupies Slot B (`boot_b` + `linux`).
+    if [[ -e /dev/disk/by-partlabel/linux ]]; then
+        echo "b"
+        return 0
+    fi
+
+    return 1
+}
+
+probe_slots() {
+    local cur_slot target_slot b_out n_out bootable=0 successful=0
+    cur_slot="$(detect_current_slot || true)"
+    if [[ "$cur_slot" != "a" && "$cur_slot" != "b" ]]; then
+        echo "ERR=no_current_slot"
+        return 1
+    fi
+
+    if [[ "$cur_slot" == "b" ]]; then
+        target_slot="a"
+    else
+        target_slot="b"
+    fi
+
+    b_out="$(qbootctl -b "$target_slot" 2>/dev/null || true)"
+    n_out="$(qbootctl -n "$target_slot" 2>/dev/null || true)"
+    [[ "$b_out" == *"is marked bootable"* ]] && bootable=1
+    [[ "$n_out" == *"is marked successful"* ]] && successful=1
+
+    printf 'CUR=%s\nTARGET=%s\nBOOTABLE=%s\nSUCCESSFUL=%s\nB_INFO=%s\n' \
+        "$cur_slot" "$target_slot" "$bootable" "$successful" "${b_out//$'\n'/ }"
+}
+
+apply_switch() {
+    local target_slot="${1:-}"
+    if [[ "$target_slot" != "a" && "$target_slot" != "b" ]]; then
+        echo "Invalid target slot: $target_slot" >&2
+        return 1
+    fi
+
+    local b_out
+    b_out="$(qbootctl -b "$target_slot" 2>/dev/null || true)"
+    if [[ "$b_out" != *"is marked bootable"* ]]; then
+        echo "Slot ${target_slot^^} is not marked bootable ($b_out). Refusing to switch." >&2
+        return 1
+    fi
+
+    qbootctl -s "$target_slot"
+    sync
+    systemctl reboot
+}
+
+if ! command -v qbootctl >/dev/null 2>&1; then
+    show_err "qbootctl is not installed."
+    exit 1
+fi
+
+case "${1:-}" in
+    --probe)
+        if [[ "$EUID" -ne 0 ]]; then
+            echo "--probe must run as root." >&2
+            exit 1
+        fi
+        probe_slots
+        exit $?
+        ;;
+    --switch)
+        if [[ "$EUID" -ne 0 ]]; then
+            echo "--switch must run as root." >&2
+            exit 1
+        fi
+        apply_switch "${2:-}"
+        exit $?
+        ;;
+esac
+
+if [[ "$EUID" -eq 0 ]]; then
+    probe_out="$(probe_slots || true)"
+else
+    probe_out="$(pkexec /usr/local/bin/pipa-switch-to-android --probe 2>/dev/null || true)"
+fi
+
+cur_slot="$(printf '%s\n' "$probe_out" | awk -F= '/^CUR=/{print $2; exit}')"
+target_slot="$(printf '%s\n' "$probe_out" | awk -F= '/^TARGET=/{print $2; exit}')"
+bootable="$(printf '%s\n' "$probe_out" | awk -F= '/^BOOTABLE=/{print $2; exit}')"
+b_info="$(printf '%s\n' "$probe_out" | awk -F= '/^B_INFO=/{print $2; exit}')"
+
+if [[ "$cur_slot" != "a" && "$cur_slot" != "b" ]]; then
+    show_err "Unable to determine current boot slot. Refusing to switch."
+    exit 1
+fi
+
+if [[ "$bootable" != "1" ]]; then
+    show_err "Slot ${target_slot^^} is not marked bootable (${b_info:-unknown}). Refusing to switch."
+    exit 1
+fi
+
+target_label="Android"
+[[ "$target_slot" == "b" ]] && target_label="Fedora"
+
+if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v zenity >/dev/null 2>&1; then
+    if ! zenity --question \
+        --title="Reboot to ${target_label}" \
+        --text="Switch active boot slot from Slot ${cur_slot^^} to Slot ${target_slot^^} (${target_label}) and reboot now?" \
+        2>/dev/null; then
+        exit 0
+    fi
+fi
+
+if [[ "$EUID" -eq 0 ]]; then
+    apply_switch "$target_slot"
+else
+    exec pkexec /usr/local/bin/pipa-switch-to-android --switch "$target_slot"
+fi

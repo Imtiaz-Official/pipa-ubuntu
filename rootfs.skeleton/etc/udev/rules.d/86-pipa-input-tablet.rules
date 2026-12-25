@@ -1,0 +1,20 @@
+# Xiaomi Pad 6 (pipa): pair touchscreen + stylus and Nanosic 803 keyboard + touchpad
+# Runs after 80-libinput-device-groups.rules so LIBINPUT_DEVICE_GROUP overrides
+# separate kernel phys paths (input/ts vs input/pen, input/keyboard vs input/touchpad).
+
+ACTION=="remove", GOTO="pipa_input_tablet_end"
+SUBSYSTEM!="input", GOTO="pipa_input_tablet_end"
+KERNEL!="event[0-9]*", GOTO="pipa_input_tablet_end"
+
+# Novatek NT36532 Touchscreen + Pen share one panel group for libinput touch arbitration (palm rejection)
+# Supply touchscreen physical dimensions (148x238mm, matching NVTCapacitivePen & DSI-1 EDID)
+# because NVTCapacitiveTouchScreen reports ABS_MT_POSITION_X/Y resolution=0.
+ATTRS{name}=="NVTCapacitiveTouchScreen", ENV{LIBINPUT_DEVICE_GROUP}="1c/0/0:pipa-nvt-panel", ENV{ID_INTEGRATION}="internal", ENV{ID_INPUT_WIDTH_MM}="148", ENV{ID_INPUT_HEIGHT_MM}="238"
+ATTRS{name}=="NVTCapacitivePen", ENV{LIBINPUT_DEVICE_GROUP}="1c/0/0:pipa-nvt-panel", ENV{ID_INTEGRATION}="internal"
+
+# Xiaomi Pad 6 Magnetic Keyboard Cover (Nanosic 803 I2C controller)
+# Pair keyboard and touchpad in one LIBINPUT_DEVICE_GROUP for reliable disable-while-typing (DWT)
+ATTRS{name}=="Nanosic 803 keyboard", ENV{LIBINPUT_DEVICE_GROUP}="18/1234/5678:pipa-nanosic-803", ENV{ID_INTEGRATION}="internal"
+ATTRS{name}=="Nanosic 803 touchpad", ENV{LIBINPUT_DEVICE_GROUP}="18/1234/5678:pipa-nanosic-803", ENV{ID_INTEGRATION}="internal", ENV{ID_INPUT_TOUCHPAD_INTEGRATION}="internal"
+
+LABEL="pipa_input_tablet_end"

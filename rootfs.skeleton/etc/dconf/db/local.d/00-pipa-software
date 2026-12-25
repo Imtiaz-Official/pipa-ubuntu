@@ -1,0 +1,3 @@
+[org/gnome/software]
+packaging-format-preference=['deb', 'flatpak:flathub', 'flatpak']
+download-updates=true

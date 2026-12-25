@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Reboot to Android
+Comment=Safely switch active boot slot to Slot A (Android) and reboot
+Exec=/usr/local/bin/pipa-switch-to-android
+Icon=system-reboot
+Terminal=false
+Type=Application
+Categories=System;Utility;
+Keywords=android;dualboot;slot;reboot;

@@ -1,0 +1,54 @@
+/* Pipa Controls Quick Settings styling */
+
+.pipa-menu-wrapper {
+    padding: 0;
+}
+
+.pipa-menu-scroll {
+    max-height: 192px;
+}
+
+.pipa-menu-box {
+    spacing: 5px;
+    padding: 0 10px 4px 10px;
+}
+
+.pipa-section-box {
+    spacing: 3px;
+}
+
+.pipa-section-title {
+    font-size: 0.78em;
+    font-weight: 700;
+    opacity: 0.72;
+}
+
+.pipa-pill-row {
+    spacing: 4px;
+}
+
+.pipa-pill-btn {
+    border-radius: 99px;
+    padding: 4px 6px;
+    font-size: 0.82em;
+    font-weight: 600;
+    background-color: rgba(255, 255, 255, 0.08);
+    transition-duration: 120ms;
+}
+
+.pipa-pill-btn:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+}
+
+.pipa-pill-btn:checked {
+    background-color: -st-accent-color;
+    color: -st-accent-fg-color;
+}
+
+.pipa-pill-btn:insensitive {
+    opacity: 0.45;
+}
+
+.pipa-pill-btn-box {
+    spacing: 4px;
+}

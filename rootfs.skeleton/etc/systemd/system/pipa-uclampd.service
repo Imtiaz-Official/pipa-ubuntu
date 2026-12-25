@@ -1,0 +1,14 @@
+[Unit]
+Description=Pipa cgroup v2 uclamp daemon for 120/144 Hz interactive UI smoothness
+After=systemd-user-sessions.service tuned.service
+Wants=tuned.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/pipa-uclampd
+Restart=on-failure
+RestartSec=2
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+# Xiaomi Pad 6 (pipa) early-boot initramfs modules
+# UFS storage (ufs_qcom, phy_qcom_qmp_ufs), ext4, DWC3 USB, MSM DRM,
+# and NT36523 touchscreen are built-in (=y) in linux-image-pipa.
+# The Novatek NT36532 panel driver is modular (=m) and loads firmware
+# bundled by /usr/share/initramfs-tools/hooks/pipa-nvtfw.
+panel-novatek-nt36532

@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0b0c0f;
+    color: #f3f4f6;
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  select {
+    user-select: text;
+  }
+}
+
+/* Elevated surfaces */
+.panel,
+.studio-card {
+  background: #13161c;
+  border: 1px solid #222630;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.panel-inset,
+.studio-well {
+  background: #0d0f13;
+  border: 1px solid #1c2029;
+}
+
+/* Tabular numbers for LBA sectors, speeds, percentages */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle native-feeling scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #272c38;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a4152;
+}
+
+/* Clean precision range slider */
+input[type="range"].pipa-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: #252a35;
+  outline: none;
+  border: 1px solid #2d3340;
+}
+
+input[type="range"].pipa-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #f3f4f6;
+  border: 2px solid #2f81f7;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+input[type="range"].pipa-range::-webkit-slider-thumb:hover {
+  transform: scale(1.06);
+  background: #ffffff;
+}
+
+/* Clean custom checkboxes */
+input[type="checkbox"].studio-check {
+  accent-color: #2f81f7;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}

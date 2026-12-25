@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+"""Native GTK4/Libadwaita GUI for Xiaomi Pad 6 (pipa) GitHub OTA updates."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import threading
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
+
+OTA_BIN = "/usr/local/bin/pipa-ota-update"
+
+
+def esc(text: object) -> str:
+    return GLib.markup_escape_text(str(text))
+
+
+def make_action_row(title: str, subtitle: str = "", icon_name: str | None = None) -> Adw.ActionRow:
+    row = Adw.ActionRow(title=esc(title), subtitle=esc(subtitle), use_markup=False)
+    row.set_title(title)
+    row.set_subtitle(subtitle)
+    if icon_name:
+        icon = Gtk.Image.new_from_icon_name(icon_name)
+        icon.set_valign(Gtk.Align.CENTER)
+        row.add_prefix(icon)
+    return row
+
+
+class PipaUpdaterWindow(Adw.ApplicationWindow):
+    def __init__(self, app: Adw.Application) -> None:
+        super().__init__(application=app, title="Pipa System Updater")
+        self.set_default_size(640, 720)
+        self._busy = False
+        self._has_updates = False
+        self._reboot_required = False
+        self._rows: list[Gtk.Widget] = []
+
+        toolbar = Adw.ToolbarView()
+        self.set_content(toolbar)
+
+        header = Adw.HeaderBar()
+        self._refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Check for Updates")
+        self._refresh_btn.connect("clicked", lambda *_: self.check_updates())
+        header.pack_end(self._refresh_btn)
+        toolbar.add_top_bar(header)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        toolbar.set_content(scroll)
+
+        clamp = Adw.Clamp(maximum_size=680, tightening_threshold=500)
+        clamp.set_margin_top(16)
+        clamp.set_margin_bottom(24)
+        clamp.set_margin_start(16)
+        clamp.set_margin_end(16)
+        scroll.set_child(clamp)
+
+        root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        clamp.set_child(root_box)
+
+        # Status Page Hero Card
+        status_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        status_card.add_css_class("card")
+        status_card.set_margin_top(4)
+
+        inner_hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        inner_hero.set_margin_top(20)
+        inner_hero.set_margin_bottom(20)
+        inner_hero.set_margin_start(20)
+        inner_hero.set_margin_end(20)
+        status_card.append(inner_hero)
+
+        hero_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        self._status_icon = Gtk.Image(icon_name="org.pipalinux.Updater", pixel_size=56)
+        hero_top.append(self._status_icon)
+
+        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
+        self._status_title = Gtk.Label(label="Checking for updates…", xalign=0, wrap=True)
+        self._status_title.add_css_class("title-2")
+        self._status_subtitle = Gtk.Label(
+            label="Comparing tablet kernel and system fixes against GitHub ota-latest",
+            xalign=0,
+            wrap=True,
+        )
+        self._status_subtitle.add_css_class("dim-label")
+        title_box.append(self._status_title)
+        title_box.append(self._status_subtitle)
+        hero_top.append(title_box)
+
+        self._spinner = Gtk.Spinner()
+        hero_top.append(self._spinner)
+        inner_hero.append(hero_top)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        btn_row.set_margin_top(8)
+
+        self._check_btn = Gtk.Button(label="Check Updates")
+        self._check_btn.connect("clicked", lambda *_: self.check_updates())
+        btn_row.append(self._check_btn)
+
+        self._install_btn = Gtk.Button(label="Install Updates")
+        self._install_btn.add_css_class("suggested-action")
+        self._install_btn.set_sensitive(False)
+        self._install_btn.connect("clicked", lambda *_: self.install_updates())
+        btn_row.append(self._install_btn)
+
+        self._reboot_btn = Gtk.Button(label="Reboot to New Kernel")
+        self._reboot_btn.add_css_class("destructive-action")
+        self._reboot_btn.set_visible(False)
+        self._reboot_btn.connect("clicked", lambda *_: self.reboot_now())
+        btn_row.append(self._reboot_btn)
+
+        inner_hero.append(btn_row)
+        root_box.append(status_card)
+
+        # System info group
+        sys_group = Adw.PreferencesGroup(title="Device Status")
+        self._running_row = make_action_row("Running Kernel", "—")
+        self._installed_row = make_action_row("Installed Kernel", "—")
+        self._channel_row = make_action_row("Update Channel", "Imtiaz-Official/pipa-ubuntu (ota-latest)")
+        self._last_check_row = make_action_row("Last Sync", "—")
+        sys_group.add(self._running_row)
+        sys_group.add(self._installed_row)
+        sys_group.add(self._channel_row)
+        sys_group.add(self._last_check_row)
+        root_box.append(sys_group)
+
+        # Available updates group
+        self._updates_group = Adw.PreferencesGroup(
+            title="Available Updates",
+            description="Your installed apps, files, and settings are preserved.",
+        )
+        root_box.append(self._updates_group)
+
+        # Live log expander
+        self._log_expander = Adw.ExpanderRow(title="Activity Log", subtitle="Shows live APT / boot-slot flash output")
+        log_group = Adw.PreferencesGroup()
+        log_group.add(self._log_expander)
+
+        log_scroll = Gtk.ScrolledWindow(min_content_height=180, hexpand=True)
+        self._log_buf = Gtk.TextBuffer()
+        log_view = Gtk.TextView(buffer=self._log_buf, editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        log_view.set_top_margin(8)
+        log_view.set_bottom_margin(8)
+        log_view.set_left_margin(10)
+        log_view.set_right_margin(10)
+        log_scroll.set_child(log_view)
+        self._log_expander.add_row(log_scroll)
+        root_box.append(log_group)
+
+        self.load_local_status()
+        self.check_updates()
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self._refresh_btn.set_sensitive(not busy)
+        self._check_btn.set_sensitive(not busy)
+        self._install_btn.set_sensitive((not busy) and self._has_updates)
+        if busy:
+            self._spinner.start()
+        else:
+            self._spinner.stop()
+
+    def _append_log(self, text: str) -> None:
+        end = self._log_buf.get_end_iter()
+        self._log_buf.insert(end, text)
+
+    def _clear_update_rows(self) -> None:
+        for r in self._rows:
+            self._updates_group.remove(r)
+        self._rows.clear()
+
+    def load_local_status(self) -> None:
+        try:
+            out = subprocess.check_output([OTA_BIN, "status", "--json"], text=True, timeout=10)
+            data = json.loads(out)
+        except Exception as e:
+            self._running_row.set_subtitle(os.uname().release)
+            self._last_check_row.set_subtitle(f"Error: {e}")
+            return
+
+        self._running_row.set_subtitle(str(data.get("running_kernel") or os.uname().release))
+        self._installed_row.set_subtitle(str(data.get("installed_kernel") or "unknown"))
+        self._reboot_required = bool(data.get("reboot_required"))
+        self._reboot_btn.set_visible(self._reboot_required)
+
+        st = data.get("state") or {}
+        last_check = st.get("last_check") or "never"
+        last_err = st.get("last_error") or ""
+        self._last_check_row.set_subtitle(f"{last_check}" + (f" ({last_err})" if last_err else ""))
+
+    def check_updates(self) -> None:
+        if self._busy:
+            return
+        self._set_busy(True)
+        self._status_title.set_label("Checking for updates…")
+        self._status_subtitle.set_label("Fetching ota-manifest.json from GitHub…")
+
+        def worker() -> None:
+            try:
+                proc = subprocess.run([OTA_BIN, "check", "--json"], capture_output=True, text=True, timeout=35)
+                if proc.returncode != 0:
+                    raise RuntimeError((proc.stderr or proc.stdout or f"Exit {proc.returncode}").strip())
+                plan = json.loads(proc.stdout)
+                GLib.idle_add(self._on_check_done, plan, None)
+            except Exception as e:
+                GLib.idle_add(self._on_check_done, None, str(e))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_check_done(self, plan: dict | None, err: str | None) -> None:
+        self.load_local_status()
+        self._clear_update_rows()
+
+        if err:
+            self._has_updates = False
+            self._status_icon.set_from_icon_name("dialog-warning-symbolic")
+            self._status_title.set_label("Could not check updates")
+            self._status_subtitle.set_label(err)
+            self._set_busy(False)
+            return
+
+        assert plan is not None
+        need_overlay = bool(plan.get("need_overlay"))
+        deb_updates = list(plan.get("deb_updates") or plan.get("rpm_updates") or [])
+        self._has_updates = need_overlay or bool(deb_updates)
+
+        if need_overlay:
+            ov = plan.get("overlay") or {}
+            row = make_action_row(
+                "System Fixes & GNOME Extensions",
+                f"Userspace overlay update ({plan.get('builder_sha') or ov.get('filename')})",
+                "emblem-system-symbolic",
+            )
+            self._updates_group.add(row)
+            self._rows.append(row)
+
+        for r in deb_updates:
+            old_v = r.get("installed") or "not installed"
+            new_v = r.get("version") or r.get("evr")
+            pkg_name = str(r.get("name") or "")
+            icon_name = (
+                "application-x-firmware-symbolic"
+                if pkg_name.startswith(("linux-image", "linux-pipa", "kernel-pipa"))
+                else "package-x-generic-symbolic"
+            )
+            row = make_action_row(pkg_name, f"{old_v}  →  {new_v}", icon_name)
+            self._updates_group.add(row)
+            self._rows.append(row)
+
+        if not self._rows:
+            row = make_action_row(
+                "Everything is up to date",
+                f"Builder {plan.get('builder_sha') or 'current'} · Packages {plan.get('pkg_sha') or 'current'}",
+                "emblem-ok-symbolic",
+            )
+            self._updates_group.add(row)
+            self._rows.append(row)
+
+        if self._has_updates:
+            count = len(deb_updates) + (1 if need_overlay else 0)
+            self._status_icon.set_from_icon_name("org.pipalinux.Updater")
+            self._status_title.set_label(f"{count} update(s) ready to install")
+            self._status_subtitle.set_label("Tap Install Updates to download and apply cleanly.")
+        elif self._reboot_required:
+            self._status_icon.set_from_icon_name("org.pipalinux.Updater")
+            self._status_title.set_label("Restart required")
+            self._status_subtitle.set_label(
+                f"New kernel {self._installed_row.get_subtitle()} is flashed to your boot slot."
+            )
+        else:
+            self._status_icon.set_from_icon_name("org.pipalinux.Updater")
+            self._status_title.set_label("Your Pad 6 is up to date")
+            self._status_subtitle.set_label(f"Running kernel {self._running_row.get_subtitle()}")
+
+        self._set_busy(False)
+
+    def install_updates(self) -> None:
+        if self._busy:
+            return
+        self._set_busy(True)
+        self._log_expander.set_expanded(True)
+        self._log_buf.set_text("")
+        self._status_icon.set_from_icon_name("org.pipalinux.Updater")
+        self._status_title.set_label("Installing updates…")
+        self._status_subtitle.set_label("Downloading packages and flashing boot slot if needed. Keep tablet powered on.")
+
+        def worker() -> None:
+            cmd = [OTA_BIN, "apply"] if os.geteuid() == 0 else ["pkexec", OTA_BIN, "apply"]
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                )
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    GLib.idle_add(self._append_log, line)
+                rc = proc.wait()
+                GLib.idle_add(self._on_install_done, rc, None)
+            except Exception as e:
+                GLib.idle_add(self._on_install_done, 1, str(e))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_install_done(self, rc: int, err: str | None) -> None:
+        self.load_local_status()
+        if err:
+            self._append_log(f"\nError: {err}\n")
+        if rc == 0:
+            self._set_busy(False)
+            self.check_updates()
+        else:
+            self._status_icon.set_from_icon_name("dialog-error-symbolic")
+            self._status_title.set_label("Update failed")
+            self._status_subtitle.set_label("Open Activity Log below for details.")
+            self._set_busy(False)
+
+    def reboot_now(self) -> None:
+        dialog = Adw.AlertDialog(
+            heading="Reboot Tablet Now?",
+            body="Ubuntu on your Pad 6 will restart into your newly installed kernel and tweaks.",
+        )
+        dialog.add_response("cancel", "Later")
+        dialog.add_response("reboot", "Reboot")
+        dialog.set_response_appearance("reboot", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.connect("response", lambda _d, resp: resp == "reboot" and subprocess.Popen(["systemctl", "reboot"]))
+        dialog.present(self)
+
+
+class PipaUpdaterApp(Adw.Application):
+    def __init__(self) -> None:
+        super().__init__(application_id="org.pipalinux.Updater")
+
+    def do_activate(self) -> None:
+        win = self.props.active_window
+        if not win:
+            win = PipaUpdaterWindow(self)
+        win.present()
+
+
+def main() -> int:
+    app = PipaUpdaterApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

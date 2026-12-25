@@ -1,0 +1,8 @@
+/* Allow members of the sudo or wheel group to run pipa-ota-update via pkexec without a password prompt. */
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.policykit.exec" &&
+        action.lookup("program") === "/usr/local/bin/pipa-ota-update" &&
+        (subject.isInGroup("sudo") || subject.isInGroup("wheel"))) {
+        return polkit.Result.YES;
+    }
+});

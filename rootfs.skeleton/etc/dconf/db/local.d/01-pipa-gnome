@@ -1,0 +1,23 @@
+[org/gnome/shell]
+always-show-log-out=true
+enabled-extensions=['ubuntu-appindicators@ubuntu.com', 'pipa-controls@pipa.linux']
+
+[org/gnome/desktop/interface]
+color-scheme='prefer-dark'
+show-battery-percentage=true
+
+[org/gnome/desktop/peripherals/touchpad]
+tap-to-click=true
+tap-and-drag=true
+natural-scroll=true
+two-finger-scrolling-enabled=true
+disable-while-typing=true
+click-method='fingers'
+send-events='enabled'
+
+[org/gnome/desktop/a11y/applications]
+screen-keyboard-enabled=false
+
+[org/gnome/mutter]
+center-new-windows=true
+auto-maximize=true

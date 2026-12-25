@@ -1,0 +1,17 @@
+[Unit]
+Description=Pipa Dynamic Refresh Rate Controller
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=XDG_SESSION_CLASS=user
+ConditionEnvironment=XDG_SESSION_TYPE=wayland
+ConditionEnvironment=XDG_CURRENT_DESKTOP=GNOME
+
+[Service]
+Type=simple
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/local/bin/pipa-refresh-ctl daemon
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target
