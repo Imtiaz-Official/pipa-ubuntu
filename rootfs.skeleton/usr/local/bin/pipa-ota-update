@@ -359,6 +359,22 @@ def apply_overlay(tar_url: str, sha256: str) -> list[str]:
                 subprocess.run(["glib-compile-schemas", str(schema_dir)], check=False)
     if any(p.startswith("/etc/dconf/db/") for p in changed_paths) and shutil.which("dconf"):
         subprocess.run(["dconf", "update"], check=False)
+    if any(p.startswith("/usr/share/gdm/dconf/") for p in changed_paths):
+        gen_cfg = Path("/usr/share/gdm/generate-config")
+        if gen_cfg.is_file():
+            subprocess.run([str(gen_cfg)], check=False)
+    src_mon = Path("/etc/xdg/monitors.xml")
+    if src_mon.is_file():
+        for mon_dst in (Path("/var/lib/gdm3/.config/monitors.xml"), Path("/var/lib/gdm3/seat0/config/monitors.xml")):
+            if mon_dst.parent.is_dir():
+                cur = mon_dst.read_text(encoding="utf-8", errors="ignore") if mon_dst.is_file() else ""
+                if (not mon_dst.is_file()) or "<vendor>unknown</vendor>" in cur or "<rotation>left</rotation>" in cur or "<rotation>normal</rotation>" in cur:
+                    shutil.copyfile(src_mon, mon_dst)
+                    os.chmod(mon_dst, 0o644)
+                    if "seat0" in mon_dst.parts:
+                        subprocess.run(["chown", f"--reference={mon_dst.parent}", str(mon_dst)], check=False)
+                    else:
+                        subprocess.run(["chown", "gdm:gdm", str(mon_dst)], check=False)
     legacy_desktop = Path("/usr/share/applications/pipa-updater.desktop")
     if legacy_desktop.exists():
         legacy_desktop.unlink(missing_ok=True)

@@ -117,18 +117,32 @@ EOF
     fi
 fi
 
-# Ensure GDM greeter has Pad 6 monitors.xml (Debian-gdm or gdm)
+# Ensure GDM greeter has Pad 6 monitors.xml (Debian-gdm or gdm) and dynamic seat0/config
+SRC_MONITORS="/etc/xdg/monitors.xml"
+[[ -f "$SRC_MONITORS" ]] || SRC_MONITORS="/etc/skel/.config/monitors.xml"
 for gdm_user in Debian-gdm gdm; do
     if id "$gdm_user" >/dev/null 2>&1; then
         gdm_home="$(getent passwd "$gdm_user" | cut -d: -f6 || true)"
-        if [[ -n "$gdm_home" ]] && [[ ! -f "${gdm_home}/.config/monitors.xml" ]]; then
-            if [[ -f /etc/skel/.config/monitors.xml ]]; then
-                mkdir -p "${gdm_home}/.config"
-                cp /etc/skel/.config/monitors.xml "${gdm_home}/.config/monitors.xml"
-                chmod 755 "${gdm_home}/.config"
-                chmod 644 "${gdm_home}/.config/monitors.xml"
-                chown -R "${gdm_user}:${gdm_user}" "${gdm_home}/.config"
-            fi
+        if [[ -n "$gdm_home" ]] && [[ -f "$SRC_MONITORS" ]]; then
+            for mon_dir in "${gdm_home}/.config" "${gdm_home}/seat0/config"; do
+                if [[ "$mon_dir" == *"/seat0/config" ]] && [[ ! -d "${gdm_home}/seat0" ]] && [[ ! -f "${gdm_home}/.migrated-dyn-users" ]]; then
+                    continue
+                fi
+                mon_file="${mon_dir}/monitors.xml"
+                if [[ ! -f "$mon_file" ]] || grep -qE '<vendor>unknown</vendor>|<rotation>left</rotation>|<rotation>normal</rotation>' "$mon_file" 2>/dev/null; then
+                    mkdir -p "$mon_dir"
+                    cp "$SRC_MONITORS" "$mon_file"
+                    if [[ "$mon_dir" == *"/seat0/config" ]]; then
+                        chmod 700 "$mon_dir"
+                        chmod 644 "$mon_file"
+                        chown --reference="$mon_dir" "$mon_file" || chown 60578:65534 "$mon_file" || true
+                    else
+                        chmod 755 "$mon_dir"
+                        chmod 644 "$mon_file"
+                        chown -R "${gdm_user}:${gdm_user}" "$mon_dir"
+                    fi
+                fi
+            done
         fi
         break
     fi

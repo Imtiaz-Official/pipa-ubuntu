@@ -6,10 +6,6 @@
       <y>0</y>
       <scale>2</scale>
       <primary>yes</primary>
-      <transform>
-        <rotation>normal</rotation>
-        <flipped>no</flipped>
-      </transform>
       <monitor>
         <monitorspec>
           <connector>DSI-1</connector>

@@ -22,9 +22,11 @@ for rel in \
   "usr/share/gnome-shell/extensions/pipa-controls@pipa.linux" \
   "usr/share/gnome-shell/extensions/screen-rotate@shyzus.github.io" \
   "usr/share/gnome-shell/extensions/gjsosk@vishram1123.com" \
+  "usr/share/gdm/dconf/95-pipa-settings" \
   "usr/share/applications" \
   "usr/share/icons" \
   "etc/gtk-4.0" \
+  "etc/xdg/monitors.xml" \
   "etc/kernel/postinst.d/zz-pipa-android-boot" \
   "etc/kernel/install.d/99-android-boot.install" \
   "etc/udev/rules.d" \
