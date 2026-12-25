@@ -1,7 +1,7 @@
 [org/gnome/shell]
 always-show-log-out=true
 enabled-extensions=['ubuntu-dock@ubuntu.com', 'ubuntu-appindicators@ubuntu.com', 'ding@rastersoft.com', 'tiling-assistant@ubuntu.com', 'screen-rotate@shyzus.github.io', 'pipa-controls@pipa.linux']
-favorite-apps=['firefox.desktop', 'google-chrome.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Software.desktop', 'org.gnome.TextEditor.desktop', 'org.gnome.Settings.desktop', 'org.pipalinux.Updater.desktop']
+favorite-apps=['google-chrome.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Software.desktop', 'org.gnome.TextEditor.desktop', 'org.gnome.Settings.desktop', 'org.pipalinux.Updater.desktop']
 
 [org/gnome/desktop/interface]
 color-scheme='prefer-dark'
