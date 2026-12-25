@@ -80,8 +80,13 @@ def main() -> int:
     debs: list[dict[str, object]] = []
     for p in sorted(dist.glob("*.deb")):
         meta = query_deb_meta(p)
-        if meta:
-            debs.append(meta)
+        if not meta:
+            continue
+        if meta.get("arch") not in ("arm64", "all"):
+            continue
+        if str(meta.get("name") or "") in ("pipa-dual-boot-studio", "pipa-dualboot-studio"):
+            continue
+        debs.append(meta)
 
     overlay_path = dist / "pipa-ota-overlay.tar.gz"
     overlay = None

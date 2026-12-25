@@ -219,11 +219,19 @@ def newest_installed_kernel() -> str:
     return best
 
 
+def host_deb_arch() -> str:
+    proc = subprocess.run(["dpkg", "--print-architecture"], capture_output=True, text=True)
+    if proc.returncode == 0 and proc.stdout.strip():
+        return proc.stdout.strip()
+    return "arm64"
+
+
 def plan_updates(manifest: dict[str, object], state: dict[str, object], force: bool = False) -> dict[str, object]:
     overlay = manifest.get("overlay") or {}
     overlay_sha = str(overlay.get("sha256") or "")
     need_overlay = bool(overlay.get("filename")) and (force or overlay_sha != state.get("overlay_sha256"))
 
+    host_arch = host_deb_arch()
     deb_updates: list[dict[str, object]] = []
     pkg_list = manifest.get("debs") or manifest.get("packages") or []
     for item in pkg_list:
@@ -231,7 +239,15 @@ def plan_updates(manifest: dict[str, object], state: dict[str, object], force: b
             continue
         name = str(item.get("name") or "")
         rem_ver = str(item.get("version") or item.get("evr") or "")
+        arch = str(item.get("arch") or "")
+        fname = str(item.get("filename") or "")
         if not name or not rem_ver:
+            continue
+        if name in ("pipa-dual-boot-studio", "pipa-dualboot-studio"):
+            continue
+        if arch and arch not in (host_arch, "all"):
+            continue
+        if not arch and (fname.endswith("_amd64.deb") or fname.endswith("-amd64.deb")):
             continue
         inst = installed_deb_version(name)
         if name in OPTIONAL_DEBS and inst is None:
