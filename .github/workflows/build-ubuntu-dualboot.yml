@@ -3,6 +3,7 @@ run-name: "Ubuntu ${{ inputs.ubuntu_version || '26.04' }} GNOME · Pad 6 (${{ gi
 
 permissions:
   contents: write
+  actions: read
 
 on:
   workflow_dispatch:
@@ -17,6 +18,11 @@ on:
         required: false
         default: true
         type: boolean
+      reuse_run_id:
+        description: "Reuse passing build artifacts from an existing workflow run ID"
+        required: false
+        default: ""
+        type: string
   schedule:
     # Weekly check (Sunday 05:00 UTC) for Ubuntu base image, package, or builder updates
     - cron: "0 5 * * 0"
@@ -31,6 +37,7 @@ jobs:
       builder_sha: ${{ steps.meta.outputs.builder_sha }}
       should_build: ${{ steps.meta.outputs.should_build }}
       reason: ${{ steps.meta.outputs.reason }}
+      reuse_run_id: ${{ steps.meta.outputs.reuse_run_id }}
     steps:
       - uses: actions/checkout@v6
 
@@ -40,12 +47,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REQ_VERSION: ${{ inputs.ubuntu_version || '26.04' }}
           FORCE_BUILD: ${{ inputs.force_build || 'false' }}
+          REUSE_RUN_ID: ${{ inputs.reuse_run_id || '' }}
         run: |
           set -euo pipefail
           resolved_ver="${REQ_VERSION:-26.04}"
           if [ "$resolved_ver" = "auto" ] || [ -z "$resolved_ver" ]; then
             resolved_ver="26.04"
           fi
+          reuse_run_id="$(printf '%s' "${REUSE_RUN_ID:-}" | tr -d '[:space:]')"
 
           ubuntu_digest="$(python3 - "$resolved_ver" <<'PY' || echo 'unknown'
           import json, sys, urllib.request
@@ -68,7 +77,10 @@ jobs:
 
           should_build="false"
           reason="no changes since last release"
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${FORCE_BUILD}" = "true" ]; then
+          if [ -n "$reuse_run_id" ]; then
+            should_build="true"
+            reason="reusing artifacts from run ${reuse_run_id}"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${FORCE_BUILD}" = "true" ]; then
             should_build="true"
             reason="manual dispatch"
           elif [ "$stamp" != "$last_stamp" ]; then
@@ -83,6 +95,7 @@ jobs:
             echo "builder_sha=${builder_sha}"
             echo "should_build=${should_build}"
             echo "reason=${reason}"
+            echo "reuse_run_id=${reuse_run_id}"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -92,6 +105,7 @@ jobs:
             echo "| Ubuntu Version | **Ubuntu ${resolved_ver}** |"
             echo "| Trigger | \`${GITHUB_EVENT_NAME}\` (${reason}) |"
             echo "| Should Build | \`${should_build}\` |"
+            [ -n "$reuse_run_id" ] && echo "| Reused Run ID | \`${reuse_run_id}\` |"
             echo "| \`pipa-fedora-packages\` | \`${pkg_sha}\` |"
             echo "| \`pipa-ubuntu\` | \`${builder_sha}\` |"
             echo "| Container Digest | \`ubuntu:${resolved_ver}@${ubuntu_digest}\` |"
@@ -99,7 +113,7 @@ jobs:
 
   build-kernel:
     needs: [prepare]
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.reuse_run_id == ''
     runs-on: ubuntu-24.04-arm
     outputs:
       kernel_evr: ${{ steps.kmeta.outputs.kernel_evr }}
@@ -159,7 +173,7 @@ jobs:
 
   build-debs:
     needs: [prepare]
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.reuse_run_id == ''
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout Imtiaz-Official/pipa-ubuntu
@@ -194,7 +208,7 @@ jobs:
 
   build-libcamera:
     needs: [prepare]
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.reuse_run_id == ''
     runs-on: ubuntu-24.04-arm
     outputs:
       libcamera_evr: ${{ steps.lmeta.outputs.libcamera_evr }}
@@ -243,7 +257,7 @@ jobs:
 
   build-uboot:
     needs: [prepare]
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.reuse_run_id == ''
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Shallow clone mainline U-Boot
@@ -295,7 +309,7 @@ jobs:
 
   build-dualboot-apk:
     needs: [prepare]
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.reuse_run_id == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -321,7 +335,7 @@ jobs:
 
   build-installer-boot:
     needs: [prepare, build-kernel]
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.reuse_run_id == ''
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v6
@@ -368,7 +382,7 @@ jobs:
 
   build-desktop-studio:
     needs: [prepare]
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.reuse_run_id == ''
     strategy:
       fail-fast: false
       matrix:
@@ -428,28 +442,68 @@ jobs:
 
   build-ubuntu-image:
     needs: [prepare, build-kernel, build-debs, build-libcamera]
-    if: needs.prepare.outputs.should_build == 'true'
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.should_build == 'true' &&
+      (
+        (needs.prepare.outputs.reuse_run_id == '' &&
+         needs.build-kernel.result == 'success' &&
+         needs.build-debs.result == 'success' &&
+         needs.build-libcamera.result == 'success') ||
+        needs.prepare.outputs.reuse_run_id != ''
+      )
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v6
 
       - name: Download patched kernel .deb packages
+        if: needs.prepare.outputs.reuse_run_id == ''
         uses: actions/download-artifact@v8
         with:
           name: local-kernel-debs
           path: local-debs
 
       - name: Download pipa support .deb packages
+        if: needs.prepare.outputs.reuse_run_id == ''
         uses: actions/download-artifact@v8
         with:
           name: local-pipa-debs
           path: local-debs
 
       - name: Download patched libcamera .deb packages
+        if: needs.prepare.outputs.reuse_run_id == ''
         uses: actions/download-artifact@v8
         with:
           name: local-libcamera-debs
           path: local-debs
+
+      - name: Download patched kernel .deb packages (reused run)
+        if: needs.prepare.outputs.reuse_run_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: local-kernel-debs
+          path: local-debs
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ needs.prepare.outputs.reuse_run_id }}
+
+      - name: Download pipa support .deb packages (reused run)
+        if: needs.prepare.outputs.reuse_run_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: local-pipa-debs
+          path: local-debs
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ needs.prepare.outputs.reuse_run_id }}
+
+      - name: Download patched libcamera .deb packages (reused run)
+        if: needs.prepare.outputs.reuse_run_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: local-libcamera-debs
+          path: local-debs
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ needs.prepare.outputs.reuse_run_id }}
 
       - name: Build builder container (Ubuntu ${{ needs.prepare.outputs.ubuntu_version }})
         env:
@@ -496,7 +550,21 @@ jobs:
 
   release:
     needs: [prepare, build-kernel, build-debs, build-libcamera, build-uboot, build-dualboot-apk, build-installer-boot, build-desktop-studio, build-ubuntu-image]
-    if: needs.prepare.outputs.should_build == 'true'
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.should_build == 'true' &&
+      needs.build-ubuntu-image.result == 'success' &&
+      (
+        needs.prepare.outputs.reuse_run_id != '' ||
+        (needs.build-kernel.result == 'success' &&
+         needs.build-debs.result == 'success' &&
+         needs.build-libcamera.result == 'success' &&
+         needs.build-uboot.result == 'success' &&
+         needs.build-dualboot-apk.result == 'success' &&
+         needs.build-installer-boot.result == 'success' &&
+         needs.build-desktop-studio.result == 'success')
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -504,10 +572,27 @@ jobs:
           fetch-depth: 0
 
       - name: Download all build artifacts
+        if: needs.prepare.outputs.reuse_run_id == ''
         uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
+
+      - name: Download reused build artifacts from prior run
+        if: needs.prepare.outputs.reuse_run_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ needs.prepare.outputs.reuse_run_id }}
+
+      - name: Download Ubuntu image artifact from current run
+        if: needs.prepare.outputs.reuse_run_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ubuntu-image
+          path: dist-ubuntu
 
       - name: Prepare dynamic changelog & SHA-256 checksums
         id: meta
@@ -520,10 +605,27 @@ jobs:
           KERNEL_EVR: ${{ needs.build-kernel.outputs.kernel_evr }}
           LIBCAMERA_EVR: ${{ needs.build-libcamera.outputs.libcamera_evr }}
         run: |
+          if [ -d dist-ubuntu ]; then
+            rm -f dist/boot-gnome.img dist/pipa-ubuntu-*.zip dist/pipa-ubuntu-*.tar.zst
+            cp -f dist-ubuntu/* dist/
+            rm -rf dist-ubuntu
+          fi
+
+          if [ -z "${KERNEL_EVR:-}" ]; then
+            kdeb="$(ls -1 dist/linux-image-*.deb | head -n 1)"
+            KERNEL_EVR="$(dpkg-deb -f "$kdeb" Version)"
+          fi
+          if [ -z "${LIBCAMERA_EVR:-}" ]; then
+            ldeb="$(ls -1 dist/libcamera*.deb | head -n 1)"
+            LIBCAMERA_EVR="$(dpkg-deb -f "$ldeb" Version)"
+          fi
+
           date_tag="$(date +'%Y%m%d-%H%M')"
           tag="u${UBUNTU_VER}-gnome-${date_tag}"
           echo "date=${date_tag}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "kernel_evr=${KERNEL_EVR}" >> "$GITHUB_OUTPUT"
+          echo "libcamera_evr=${LIBCAMERA_EVR}" >> "$GITHUB_OUTPUT"
 
           mkdir -p ota-dist
           chmod +x .github/scripts/build-ota-overlay.sh .github/scripts/generate-ota-manifest.py
@@ -595,7 +697,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: Ubuntu ${{ needs.prepare.outputs.ubuntu_version }} GNOME · Kernel ${{ needs.build-kernel.outputs.kernel_evr }} (${{ steps.meta.outputs.date }})
+          name: Ubuntu ${{ needs.prepare.outputs.ubuntu_version }} GNOME · Kernel ${{ steps.meta.outputs.kernel_evr }} (${{ steps.meta.outputs.date }})
           body_path: release_body.md
           generate_release_notes: true
           make_latest: true
@@ -616,4 +718,4 @@ jobs:
             done
           fi
           gh release upload ota-latest ota-dist/* --clobber
-          gh release edit ota-latest --prerelease --notes "Rolling OTA channel (.deb packages + userspace overlay) synced from ${GITHUB_REF_NAME} / ${{ steps.meta.outputs.tag }} (kernel-pipa ${{ needs.build-kernel.outputs.kernel_evr }})."
+          gh release edit ota-latest --prerelease --notes "Rolling OTA channel (.deb packages + userspace overlay) synced from ${GITHUB_REF_NAME} / ${{ steps.meta.outputs.tag }} (kernel-pipa ${{ steps.meta.outputs.kernel_evr }})."

@@ -334,15 +334,20 @@ EOF
         mkdir -p "${rootfs_dir}/tmp/local-debs"
         cp -a "${local_debs[@]}" "${rootfs_dir}/tmp/local-debs/"
 
+        local chroot_debs=()
+        local deb_file pkg_name
+        for deb_file in "${local_debs[@]}"; do
+            chroot_debs+=("/tmp/local-debs/$(basename "$deb_file")")
+        done
+
         chroot "$rootfs_dir" /usr/bin/env DEBIAN_FRONTEND=noninteractive \
             apt-get install -y --allow-downgrades --no-install-recommends \
             -o Dpkg::Options::="--force-overwrite" \
             -o Dpkg::Options::="--force-confdef" \
             -o Dpkg::Options::="--force-confold" \
-            /tmp/local-debs/*.deb
+            "${chroot_debs[@]}"
 
         local hold_pkgs=()
-        local deb_file pkg_name
         for deb_file in "${local_debs[@]}"; do
             pkg_name="$(dpkg-deb -f "$deb_file" Package 2>/dev/null || true)"
             [[ -n "$pkg_name" ]] && hold_pkgs+=("$pkg_name")
