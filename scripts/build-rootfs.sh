@@ -355,7 +355,17 @@ EOF
             gir1.2-gio-2.0
             libnotify-bin
             fonts-cantarell
+            fonts-ubuntu
+            fonts-liberation
+            fonts-dejavu
+            fonts-freefont-ttf
+            fonts-noto-core
+            fonts-noto-ui-core
+            fonts-noto-cjk
             fonts-noto-color-emoji
+            fonts-beng
+            fonts-crosextra-carlito
+            fonts-crosextra-caladea
             firefox
         )
 
