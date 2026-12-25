@@ -1,3 +1,9 @@
 [org/gnome/software]
 packaging-format-preference=['deb', 'flatpak:flathub', 'flatpak']
 download-updates=true
+official-repos=['ubuntu-*', 'flathub', 'google-chrome']
+prompt-for-nonfree=false
+show-nonfree-ui=false
+show-only-free-apps=false
+show-only-verified-apps=false
+first-run=false
