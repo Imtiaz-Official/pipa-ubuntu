@@ -19,6 +19,9 @@ send-events='enabled'
 [org/gnome/desktop/a11y/applications]
 screen-keyboard-enabled=false
 
+[org/gnome/settings-daemon/plugins/power]
+power-button-action='suspend'
+
 [org/gnome/desktop/wm/preferences]
 button-layout=':minimize,maximize,close'
 
