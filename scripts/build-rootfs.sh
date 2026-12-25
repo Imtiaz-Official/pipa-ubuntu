@@ -506,7 +506,6 @@ make_image() {
         chrony.service \
         bluetooth.service \
         pd-mapper.service \
-        rmtfs.service \
         tqftpserv.service \
         qrtr-ns.service \
         qbootctl.service \

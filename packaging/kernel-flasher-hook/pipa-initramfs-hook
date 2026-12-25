@@ -42,3 +42,9 @@ done
 
 # Ensure modular panel driver is included alongside firmware in early boot
 manual_add_modules panel-novatek-nt36532 || true
+
+# Defer remoteproc DSP boot (adsp/slpi/cdsp) until after rootfs mounts
+# /usr/lib/firmware/qcom/sm8250/xiaomi/pipa/*.mbn; otherwise early initramfs
+# coldplug fails with -ENOENT and leaves audio/sensors dead.
+rm -f "${DESTDIR}"/lib/modules/*/kernel/drivers/remoteproc/qcom_q6v5_pas.ko* \
+      "${DESTDIR}"/usr/lib/modules/*/kernel/drivers/remoteproc/qcom_q6v5_pas.ko* || true
