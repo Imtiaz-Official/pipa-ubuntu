@@ -49,6 +49,9 @@ if command -v flatpak >/dev/null 2>&1; then
         flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
     fi
 
-    mkdir -p /var/lib/flatpak
-    touch /var/lib/flatpak/.pipa-flathub-initialized
+    if flatpak remotes --system 2>/dev/null | grep -qw flathub; then
+        flatpak update --appstream --noninteractive >/dev/null 2>&1 || true
+        mkdir -p /var/lib/flatpak
+        touch /var/lib/flatpak/.pipa-flathub-initialized
+    fi
 fi

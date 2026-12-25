@@ -321,6 +321,15 @@ EOF
             xdg-user-dirs-gtk
             gnome-shell-extension-appindicator
             gnome-shell-extension-ubuntu-dock
+            ubuntu-settings
+            yaru-theme-gtk
+            yaru-theme-icon
+            yaru-theme-sound
+            dmz-cursor-theme
+            gnome-session-canberra
+            file-roller
+            apt-config-icons
+            apt-config-icons-hidpi
             mesa-vulkan-drivers
             libegl-mesa0
             libgl1-mesa-dri
