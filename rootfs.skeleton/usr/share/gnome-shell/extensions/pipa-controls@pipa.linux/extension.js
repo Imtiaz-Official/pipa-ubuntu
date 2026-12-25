@@ -1299,7 +1299,9 @@ class PipaNetSpeedButton extends PanelMenu.Button {
 
         const downStr = this._formatRate(rxRate);
         const upStr = this._formatRate(txRate);
-        this._label.text = `↓ ${downStr}  ↑ ${upStr}`;
+        const nextText = `↓ ${downStr}  ↑ ${upStr}`;
+        if (this._label.text !== nextText)
+            this._label.text = nextText;
 
         if (this.menu?.isOpen) {
             this._ifaceItem.label.text = `Interface: ${snap.ifaces.length ? snap.ifaces.join(', ') : 'Offline'}`;
