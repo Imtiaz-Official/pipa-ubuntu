@@ -326,6 +326,8 @@ def apply_overlay(tar_url: str, sha256: str) -> list[str]:
     # Refresh runtime subsystems non-destructively
     subprocess.run(["systemctl", "daemon-reload"], check=False)
     subprocess.run(["systemctl", "enable", "pipa-ota-update.timer"], check=False)
+    if Path("/etc/systemd/system/pipa-sensor-sync.service").is_file():
+        subprocess.run(["systemctl", "enable", "pipa-sensor-sync.service"], check=False)
     if any(p.startswith("/etc/udev/rules.d/") for p in changed_paths):
         subprocess.run(["udevadm", "control", "--reload-rules"], check=False)
         for subsys in ("input", "power_supply", "block", "dma_heap"):
@@ -334,9 +336,10 @@ def apply_overlay(tar_url: str, sha256: str) -> list[str]:
         subprocess.run(["systemd-tmpfiles", "--create", "/etc/tmpfiles.d/pipa-sensors.conf"], check=False)
     if any(p.startswith("/etc/sysctl.d/") for p in changed_paths):
         subprocess.run(["sysctl", "-p", "/etc/sysctl.d/90-pipa-performance.conf"], check=False)
-    schema_dir = Path("/usr/share/gnome-shell/extensions/pipa-controls@pipa.linux/schemas")
-    if schema_dir.is_dir() and shutil.which("glib-compile-schemas"):
-        subprocess.run(["glib-compile-schemas", str(schema_dir)], check=False)
+    if shutil.which("glib-compile-schemas"):
+        for schema_dir in Path("/usr/share/gnome-shell/extensions").glob("*/schemas"):
+            if schema_dir.is_dir():
+                subprocess.run(["glib-compile-schemas", str(schema_dir)], check=False)
     if any(p.startswith("/etc/dconf/db/") for p in changed_paths) and shutil.which("dconf"):
         subprocess.run(["dconf", "update"], check=False)
     legacy_desktop = Path("/usr/share/applications/pipa-updater.desktop")

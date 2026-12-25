@@ -20,6 +20,7 @@ copy_tree() {
 # (etc/fstab, etc/cmdline, etc/machine-id, etc/hostname, etc/skel, var/lib/gdm*, etc/gdm*, etc/apt/sources*).
 for rel in \
   "usr/share/gnome-shell/extensions/pipa-controls@pipa.linux" \
+  "usr/share/gnome-shell/extensions/screen-rotate@shyzus.github.io" \
   "usr/share/applications" \
   "usr/share/icons" \
   "etc/kernel/postinst.d/zz-pipa-android-boot" \

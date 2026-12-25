@@ -517,6 +517,7 @@ make_image() {
         pipa-firstboot.service \
         pipa-charge.service \
         pipa-uclampd.service \
+        pipa-sensor-sync.service \
         pipa-ota-update.timer; do
         chroot "$image_mnt" systemctl enable "$svc" || true
     done

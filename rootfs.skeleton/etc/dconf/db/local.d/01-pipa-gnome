@@ -1,6 +1,6 @@
 [org/gnome/shell]
 always-show-log-out=true
-enabled-extensions=['ubuntu-dock@ubuntu.com', 'ubuntu-appindicators@ubuntu.com', 'pipa-controls@pipa.linux']
+enabled-extensions=['ubuntu-dock@ubuntu.com', 'ubuntu-appindicators@ubuntu.com', 'screen-rotate@shyzus.github.io', 'pipa-controls@pipa.linux']
 
 [org/gnome/desktop/interface]
 color-scheme='prefer-dark'
