@@ -112,6 +112,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
+    git \
     tar \
     gzip \
     xz-utils \
@@ -359,17 +360,18 @@ build_iio_sensor_proxy() {
     local commit="0085ddf8ecb173a1c5fcf2344aa40e561125354f"
     local isp_work="${WORK_DIR}/iio-sensor-proxy"
     local stage="${isp_work}/stage"
-    mkdir -p "${isp_work}" "${stage}/DEBIAN"
+    local src="${isp_work}/iio-sensor-proxy-${commit}"
+    mkdir -p "${isp_work}" "${stage}/DEBIAN" "${src}"
 
-    retry_curl \
-        "https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/${commit}/iio-sensor-proxy-${commit}.tar.gz" \
-        "${isp_work}/iio-sensor-proxy.tar.gz"
+    # Use git smart HTTP rather than GitLab archive tarballs (which Anubis/bot gates may serve as HTML)
+    git init -q "${src}"
+    git -C "${src}" remote add origin "https://gitlab.freedesktop.org/hadess/iio-sensor-proxy.git"
+    git -C "${src}" fetch --depth=1 origin "${commit}"
+    git -C "${src}" checkout -q FETCH_HEAD
+
     retry_curl \
         "https://raw.githubusercontent.com/pocketblue/packages/main/common/iio-sensor-proxy/0001-WIP-iio-sensor-proxy.c-Do-not-exit-based-on-sensor-e.patch" \
         "${isp_work}/0001-hotplug.patch"
-
-    tar -xzf "${isp_work}/iio-sensor-proxy.tar.gz" -C "${isp_work}"
-    local src="${isp_work}/iio-sensor-proxy-${commit}"
 
     patch -d "${src}" -p1 < "${isp_work}/0001-hotplug.patch"
 
