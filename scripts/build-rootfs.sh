@@ -401,7 +401,8 @@ make_image() {
 
     echo "### Calculating root image size"
     local size
-    size="$(du -BM -s --exclude="${rootfs_dir}/boot" "$rootfs_dir" | cut -dM -f1)"
+    size="$(du -m -s --exclude="${rootfs_dir}/boot" "$rootfs_dir" | awk '{print $1}')"
+    size="${size%M}"
     echo "### Root Image size: ${size} MiB"
     size=$((size + (size / 8) + 512))
     echo "### Root Padded size: ${size} MiB"
