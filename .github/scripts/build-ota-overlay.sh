@@ -21,8 +21,10 @@ copy_tree() {
 for rel in \
   "usr/share/gnome-shell/extensions/pipa-controls@pipa.linux" \
   "usr/share/gnome-shell/extensions/screen-rotate@shyzus.github.io" \
+  "usr/share/gnome-shell/extensions/gjsosk@vishram1123.com" \
   "usr/share/applications" \
   "usr/share/icons" \
+  "etc/gtk-4.0" \
   "etc/kernel/postinst.d/zz-pipa-android-boot" \
   "etc/kernel/install.d/99-android-boot.install" \
   "etc/udev/rules.d" \

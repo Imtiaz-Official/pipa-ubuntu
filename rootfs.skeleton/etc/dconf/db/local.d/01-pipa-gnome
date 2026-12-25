@@ -1,6 +1,6 @@
 [org/gnome/shell]
 always-show-log-out=true
-enabled-extensions=['ubuntu-dock@ubuntu.com', 'ubuntu-appindicators@ubuntu.com', 'ding@rastersoft.com', 'tiling-assistant@ubuntu.com', 'screen-rotate@shyzus.github.io', 'pipa-controls@pipa.linux']
+enabled-extensions=['ubuntu-dock@ubuntu.com', 'ubuntu-appindicators@ubuntu.com', 'ding@rastersoft.com', 'tiling-assistant@ubuntu.com', 'screen-rotate@shyzus.github.io', 'gjsosk@vishram1123.com', 'pipa-controls@pipa.linux']
 favorite-apps=['google-chrome.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Software.desktop', 'org.gnome.TextEditor.desktop', 'org.gnome.Settings.desktop', 'org.pipalinux.Updater.desktop']
 
 [org/gnome/desktop/interface]
@@ -17,7 +17,7 @@ click-method='fingers'
 send-events='enabled'
 
 [org/gnome/desktop/a11y/applications]
-screen-keyboard-enabled=true
+screen-keyboard-enabled=false
 
 [org/gnome/desktop/wm/preferences]
 button-layout=':minimize,maximize,close'
@@ -31,7 +31,17 @@ show-mounts=false
 
 [org/gnome/shell/extensions/screen-rotate]
 orientation-offset=1
-landscape-osk=true
-portrait-right-osk=true
-portrait-left-osk=true
-landscape-flipped-osk=true
+
+[org/gnome/shell/extensions/gjsosk]
+layout-landscape=5
+layout-portrait=8
+landscape-width-percent=85
+landscape-height-percent=32
+portrait-width-percent=100
+portrait-height-percent=30
+round-key-corners=true
+system-accent-col=true
+font-size-px=16
+enable-tap-gesture=2
+indicator-enabled=true
+play-sound=false
