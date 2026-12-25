@@ -35,6 +35,7 @@ show-mounts=false
 
 [org/gnome/shell/extensions/screen-rotate]
 orientation-offset=1
+manual-flip=true
 
 [org/gnome/shell/extensions/gjsosk]
 layout-landscape=5

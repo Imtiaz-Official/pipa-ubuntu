@@ -30,7 +30,11 @@ class ManualOrientationIndicator extends SystemIndicator {
     }
 
     destroy() {
-      this.quickSettingsItems.pop(this.toggle);
-      this.toggle.destroy();
+      if (this.toggle) {
+        this.toggle.destroy();
+        this.toggle = null;
+      }
+      this.quickSettingsItems = [];
+      super.destroy();
     }
 });

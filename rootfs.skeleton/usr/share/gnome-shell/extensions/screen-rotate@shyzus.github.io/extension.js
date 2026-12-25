@@ -122,11 +122,9 @@ export default class ScreenAutoRotateExtension extends Extension {
   }
 
   _add_manual_flip() {
-    Main.panel.statusArea.quickSettings._indicators.get_children().forEach( indicator => {
-      if (indicator instanceof ManualOrientationIndicator) {
-        return;
-      }
-    });
+    if (this.flipIndicator !== null && this.flipIndicator !== undefined) {
+      return;
+    }
     this.flipIndicator = new ManualOrientationIndicator(this);
     Main.panel.statusArea.quickSettings.addExternalIndicator(this.flipIndicator);
   }
@@ -231,6 +229,9 @@ export default class ScreenAutoRotateExtension extends Extension {
   }
   
   rotate_to(orientation) {
+    if (!this._settings) {
+      return;
+    }
     if (!Object.prototype.hasOwnProperty.call(Orientation, orientation)) {
       return;
     }
@@ -274,6 +275,23 @@ export default class ScreenAutoRotateExtension extends Extension {
       console.log(`target=${target}`);
     }
     Rotator.rotate_to(target);
+    this._handle_osk(target);
+    this._handle_dor_touchpad(target);
+  }
+
+  set_manual_transform(transform) {
+    if (!this._settings || !this._orientation_settings) {
+      return;
+    }
+    const target = ((transform % 4) + 4) % 4;
+    if (!this._orientation_settings.get_boolean(ORIENTATION_LOCK_KEY)) {
+      this._orientation_settings.set_boolean(ORIENTATION_LOCK_KEY, true);
+    }
+    Rotator.rotate_to(target, applied => {
+      if (this.flipIndicator?.toggle) {
+        this.flipIndicator.toggle.syncTransform(applied);
+      }
+    });
     this._handle_osk(target);
     this._handle_dor_touchpad(target);
   }

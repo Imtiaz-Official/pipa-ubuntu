@@ -15,10 +15,13 @@
 * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
 
 import { QuickMenuToggle } from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+
+import * as Rotator from './rotator.js';
 
 export const ManualOrientationMenuToggle = GObject.registerClass(
 class ManualOrientationMenuToggle extends QuickMenuToggle {
@@ -29,8 +32,12 @@ class ManualOrientationMenuToggle extends QuickMenuToggle {
         title: _('Rotate'),
         iconName: 'object-rotate-left-symbolic',
         menuEnabled: true,
-        toggleMode: true,
+        toggleMode: false,
       });
+
+      this._ext = ext;
+      this._ = _;
+      this._currentTransform = 0;
 
       this.menu.setHeader('object-rotate-left-symbolic', _('Screen Rotate'));
 
@@ -57,48 +64,87 @@ class ManualOrientationMenuToggle extends QuickMenuToggle {
         can_focus: true,
       });
 
-      this.landscapeItem.connect('activate', () => {
-        this._onItemActivate(this.landscapeItem);
-        ext.rotate_to('normal');
-      });
-      this.portraitLeftItem.connect('activate', () => {
-        this._onItemActivate(this.portraitLeftItem);
-        ext.rotate_to('left-up');
-      });
-      this.landscapeFlipItem.connect('activate', () => {
-        this._onItemActivate(this.landscapeFlipItem);
-        ext.rotate_to('bottom-up');
-      });
-      this.portraitRightItem.connect('activate', () => {
-        this._onItemActivate(this.portraitRightItem);
-        ext.rotate_to('right-up');
-      });
+      this._itemsByTransform = new Map([
+        [0, { item: this.landscapeItem, label: _('Landscape') }],
+        [1, { item: this.portraitLeftItem, label: _('Portrait Left') }],
+        [2, { item: this.landscapeFlipItem, label: _('Landscape Flipped') }],
+        [3, { item: this.portraitRightItem, label: _('Portrait Right') }],
+      ]);
 
-      this._section.addMenuItem(this.landscapeItem);
-      this._section.addMenuItem(this.portraitLeftItem);
-      this._section.addMenuItem(this.landscapeFlipItem);
-      this._section.addMenuItem(this.portraitRightItem);
+      for (const [transform, entry] of this._itemsByTransform) {
+        entry.item.connect('activate', () => {
+          this.syncTransform(transform);
+          ext.set_manual_transform(transform);
+        });
+        this._section.addMenuItem(entry.item);
+      }
 
       this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
       const settingsItem = new PopupMenu.PopupMenuItem(_('Extension Settings'));
       settingsItem.connect('activate', () => ext.openPreferences());
       this.menu.addMenuItem(settingsItem);
 
-      this.connect('clicked', () => {
-        if (this.checked === true) {
-            ext.rotate_to('right-up');
-        } else {
-            ext.rotate_to('normal');
-        }
+      this._clickedId = this.connect('clicked', () => {
+        const nextTransform = (this._currentTransform === 1 || this._currentTransform === 3) ? 0 : 1;
+        this.syncTransform(nextTransform);
+        ext.set_manual_transform(nextTransform);
       });
+
+      this._menuOpenId = this.menu.connect('open-state-changed', (_menu, isOpen) => {
+        if (isOpen)
+          this.refreshFromDisplayConfig();
+      });
+
+      this._monitorsChangedId = Gio.DBus.session.signal_subscribe(
+        'org.gnome.Mutter.DisplayConfig',
+        'org.gnome.Mutter.DisplayConfig',
+        'MonitorsChanged',
+        '/org/gnome/Mutter/DisplayConfig',
+        null,
+        Gio.DBusSignalFlags.NONE,
+        () => this.refreshFromDisplayConfig()
+      );
+
+      this.refreshFromDisplayConfig();
     }
 
-    _onItemActivate(item) {
-      this.landscapeItem.setOrnament(PopupMenu.Ornament.HIDDEN);
-      this.portraitLeftItem.setOrnament(PopupMenu.Ornament.HIDDEN);
-      this.landscapeFlipItem.setOrnament(PopupMenu.Ornament.HIDDEN);
-      this.portraitRightItem.setOrnament(PopupMenu.Ornament.HIDDEN);
+    syncTransform(transform) {
+      const normalized = ((transform % 4) + 4) % 4;
+      this._currentTransform = normalized;
+      this.checked = normalized === 1 || normalized === 3;
+      const entry = this._itemsByTransform.get(normalized);
+      this.subtitle = entry ? entry.label : '';
+      for (const [t, e] of this._itemsByTransform) {
+        e.item.setOrnament(t === normalized ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.HIDDEN);
+      }
+    }
 
-      item.setOrnament(PopupMenu.Ornament.CHECK);
+    refreshFromDisplayConfig() {
+      Rotator.get_state().then(state => {
+        let targetMonitor = state.builtin_monitor;
+        if (!targetMonitor && state.monitors.length > 0)
+          targetMonitor = state.monitors[0];
+        if (!targetMonitor)
+          return;
+        const lm = state.get_logical_monitor_for(targetMonitor.connector);
+        if (lm !== null && lm !== undefined)
+          this.syncTransform(lm.transform);
+      }).catch(() => {});
+    }
+
+    destroy() {
+      if (this._monitorsChangedId) {
+        Gio.DBus.session.signal_unsubscribe(this._monitorsChangedId);
+        this._monitorsChangedId = 0;
+      }
+      if (this._clickedId) {
+        this.disconnect(this._clickedId);
+        this._clickedId = 0;
+      }
+      if (this._menuOpenId && this.menu) {
+        this.menu.disconnect(this._menuOpenId);
+        this._menuOpenId = 0;
+      }
+      super.destroy();
     }
 });

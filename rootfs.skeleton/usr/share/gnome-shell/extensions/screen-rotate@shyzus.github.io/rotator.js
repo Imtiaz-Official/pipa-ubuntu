@@ -69,17 +69,26 @@ export function get_state() {
   })
 }
 
-export function rotate_to(transform) {
-  this.get_state().then(state => {
+export function rotate_to(transform, onApplied = null) {
+  get_state().then(state => {
     let target_monitor = state.builtin_monitor;
-    if (target_monitor === undefined) {
-      target_monitor = state.monitors[0]
+    if (target_monitor === undefined || target_monitor === null) {
+      target_monitor = state.monitors[0];
     }
+    if (!target_monitor) return;
     let logical_monitor = state.get_logical_monitor_for(target_monitor.connector);
+    if (!logical_monitor) return;
     logical_monitor.transform = transform;
-    let variant = state.pack_to_apply(this.Methods['temporary']);
-    call_dbus_method('ApplyMonitorsConfig', null, variant);
+    let variant = state.pack_to_apply(Methods['temporary']);
+    call_dbus_method('ApplyMonitorsConfig', (conn, res) => {
+      try {
+        conn.call_finish(res);
+        if (onApplied) onApplied(transform);
+      } catch (err) {
+        console.error(err);
+      }
+    }, variant);
   }).catch(err => {
     console.error(err);
-  })
+  });
 }
