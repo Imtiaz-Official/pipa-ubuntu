@@ -1,0 +1,4 @@
+# ZRAM swap configuration for Xiaomi Pad 6 (pipa)
+ALGO=zstd
+PERCENT=50
+PRIORITY=100

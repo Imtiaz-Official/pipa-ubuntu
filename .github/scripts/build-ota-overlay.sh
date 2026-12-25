@@ -35,6 +35,11 @@ for rel in \
   "etc/libinput" \
   "etc/firefox/policies" \
   "etc/polkit-1/rules.d" \
+  "etc/chrony/conf.d" \
+  "etc/chrony/sources.d" \
+  "etc/NetworkManager/conf.d" \
+  "etc/NetworkManager/dispatcher.d" \
+  "etc/default/zramswap" \
   "etc/pipa"; do
   copy_tree "$rel"
 done
@@ -50,7 +55,8 @@ fi
 
 for hook in \
   "${stage}/etc/kernel/postinst.d/zz-pipa-android-boot" \
-  "${stage}/etc/kernel/install.d/99-android-boot.install"; do
+  "${stage}/etc/kernel/install.d/99-android-boot.install" \
+  "${stage}/etc/NetworkManager/dispatcher.d/"*; do
   if [ -f "$hook" ]; then
     chmod 0755 "$hook"
   fi

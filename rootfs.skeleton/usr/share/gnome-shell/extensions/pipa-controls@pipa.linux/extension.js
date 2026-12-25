@@ -432,8 +432,7 @@ class PipaControlsToggle extends QuickMenuToggle {
             return;
         try {
             const monitor = Main.layoutManager.primaryMonitor;
-            const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor || 1;
-            const logicalH = (monitor?.height ?? 800) / scale;
+            const logicalH = monitor?.height ?? 800;
             const maxH = Math.max(120, Math.round(logicalH * 0.26));
             this._scrollView.style = `max-height: ${maxH}px;`;
         } catch {

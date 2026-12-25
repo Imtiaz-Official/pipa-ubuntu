@@ -4,7 +4,6 @@ PartOf=graphical-session.target
 After=graphical-session.target
 ConditionEnvironment=XDG_SESSION_CLASS=user
 ConditionEnvironment=XDG_SESSION_TYPE=wayland
-ConditionEnvironment=XDG_CURRENT_DESKTOP=GNOME
 
 [Service]
 Type=simple

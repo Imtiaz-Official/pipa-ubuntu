@@ -220,6 +220,8 @@ EOF
         bluez
         wpasupplicant
         wireless-regdb
+        rfkill
+        iw
         chrony
         zram-tools
         tuned
@@ -260,10 +262,29 @@ EOF
         curl
         wget
         unzip
+        zstd
     )
 
     chroot "$rootfs_dir" /usr/bin/env DEBIAN_FRONTEND=noninteractive \
         apt-get install -y --no-install-recommends "${core_pkgs[@]}"
+
+    # Install Qualcomm Wi-Fi (QCA6390 ath11k), Bluetooth (btqca), and Adreno A650 GPU firmware
+    local fw_pkgs=()
+    if chroot "$rootfs_dir" apt-cache show linux-firmware-qualcomm-wireless >/dev/null 2>&1; then
+        fw_pkgs+=(linux-firmware-qualcomm-wireless)
+    fi
+    if chroot "$rootfs_dir" apt-cache show linux-firmware-qualcomm-graphics >/dev/null 2>&1; then
+        fw_pkgs+=(linux-firmware-qualcomm-graphics)
+    fi
+    if chroot "$rootfs_dir" apt-cache show linux-firmware-qualcomm-misc >/dev/null 2>&1; then
+        fw_pkgs+=(linux-firmware-qualcomm-misc)
+    fi
+    if [[ ${#fw_pkgs[@]} -eq 0 ]]; then
+        fw_pkgs+=(linux-firmware)
+    fi
+    echo "### Installing firmware packages: ${fw_pkgs[*]}"
+    chroot "$rootfs_dir" /usr/bin/env DEBIAN_FRONTEND=noninteractive \
+        apt-get install -y --no-install-recommends "${fw_pkgs[@]}"
 
     if [[ "$profile" == "gnome" ]]; then
         echo "### Installing GNOME 50 desktop stack inside chroot"
@@ -301,12 +322,20 @@ EOF
             gnome-shell-extension-appindicator
             gnome-shell-extension-ubuntu-dock
             mesa-vulkan-drivers
+            libegl-mesa0
+            libgl1-mesa-dri
+            libglx-mesa0
+            libgbm1
+            libgles2
             pipewire-audio
             wireplumber
             pipewire-libcamera
             gstreamer1.0-libav
             gstreamer1.0-plugins-good
             gstreamer1.0-plugins-bad
+            gstreamer1.0-plugins-ugly
+            gstreamer1.0-vaapi
+            ffmpeg
             ibus
             ibus-gtk3
             ibus-gtk4
@@ -471,10 +500,18 @@ make_image() {
     local svc
     for svc in \
         NetworkManager.service \
+        NetworkManager-dispatcher.service \
         ssh.service \
         systemd-resolved.service \
+        chrony.service \
+        bluetooth.service \
+        pd-mapper.service \
+        rmtfs.service \
+        tqftpserv.service \
+        qrtr-ns.service \
         qbootctl.service \
         bootmac-bluetooth.service \
+        zramswap.service \
         tuned.service \
         tuned-ppd.service \
         serial-getty@ttyGS0.service \
@@ -535,6 +572,13 @@ make_image() {
         fi
     fi
 
+    # Fallback monitors.xml for GNOME 50 dynamic gdm-greeter sessions
+    if [[ -f "${image_mnt}/etc/skel/.config/monitors.xml" ]]; then
+        mkdir -p "${image_mnt}/etc/xdg"
+        cp "${image_mnt}/etc/skel/.config/monitors.xml" "${image_mnt}/etc/xdg/monitors.xml"
+        chmod 0644 "${image_mnt}/etc/xdg/monitors.xml"
+    fi
+
     echo "### Creating default user (user / 147147) and setting fish shell"
     chroot "$image_mnt" bash -c 'getent group wheel >/dev/null 2>&1 || groupadd -r wheel'
     if ! chroot "$image_mnt" id user >/dev/null 2>&1; then
@@ -553,6 +597,10 @@ make_image() {
     local binf
     for binf in "${image_mnt}/usr/local/bin/pipa-"*; do
         [[ -f "$binf" ]] && chmod 0755 "$binf"
+    done
+    local dispf
+    for dispf in "${image_mnt}/etc/NetworkManager/dispatcher.d/"*; do
+        [[ -f "$dispf" ]] && chmod 0755 "$dispf" && chown root:root "$dispf"
     done
 
     # Seed writable sensor registry directory for hexagonrpcd/SLPI accelerometer & ALS discovery
@@ -583,7 +631,12 @@ EOF
         echo 'system-db:local' >> "${image_mnt}/etc/dconf/profile/user"
     fi
     if [[ -f "${image_mnt}/etc/dconf/profile/ubuntu" ]] && ! grep -q '^system-db:local$' "${image_mnt}/etc/dconf/profile/ubuntu"; then
-        echo 'system-db:local' >> "${image_mnt}/etc/dconf/profile/ubuntu"
+        awk '
+            /^user-db:user$/ && !done { print; print "system-db:local"; done=1; next }
+            { print }
+            END { if (!done) print "system-db:local" }
+        ' "${image_mnt}/etc/dconf/profile/ubuntu" > "${image_mnt}/etc/dconf/profile/ubuntu.tmp" && \
+            mv "${image_mnt}/etc/dconf/profile/ubuntu.tmp" "${image_mnt}/etc/dconf/profile/ubuntu"
     fi
     chroot "$image_mnt" dconf update || true
 

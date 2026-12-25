@@ -20,15 +20,21 @@ esac
 . /usr/share/initramfs-tools/hook-functions
 
 for fw in nt36532_csot.bin nt36532_tianma.bin; do
+    if [ -e "${DESTDIR}/lib/firmware/novatek/${fw}" ] \
+        || [ -e "${DESTDIR}/lib/firmware/novatek/${fw}.zst" ] \
+        || [ -e "${DESTDIR}/lib/firmware/novatek/${fw}.xz" ] \
+        || [ -e "${DESTDIR}/usr/lib/firmware/novatek/${fw}" ]; then
+        continue
+    fi
     for dir in /usr/lib/firmware/novatek /lib/firmware/novatek; do
         if [ -e "${dir}/${fw}" ]; then
-            copy_file firmware "${dir}/${fw}" "/lib/firmware/novatek/${fw}"
+            copy_file firmware "${dir}/${fw}" "/lib/firmware/novatek/${fw}" || true
             break
         elif [ -e "${dir}/${fw}.zst" ]; then
-            copy_file firmware "${dir}/${fw}.zst" "/lib/firmware/novatek/${fw}.zst"
+            copy_file firmware "${dir}/${fw}.zst" "/lib/firmware/novatek/${fw}.zst" || true
             break
         elif [ -e "${dir}/${fw}.xz" ]; then
-            copy_file firmware "${dir}/${fw}.xz" "/lib/firmware/novatek/${fw}.xz"
+            copy_file firmware "${dir}/${fw}.xz" "/lib/firmware/novatek/${fw}.xz" || true
             break
         fi
     done

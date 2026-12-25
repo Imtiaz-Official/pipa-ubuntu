@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs after 20-chrony-onoffline; immediately steps system clock on large RTC drift
+case "$2" in
+    up|dhcp4-change|dhcp6-change|connectivity-change)
+        command -v chronyc >/dev/null 2>&1 || exit 0
+        (
+            chronyc online >/dev/null 2>&1 || true
+            chronyc burst 4/4 >/dev/null 2>&1 || true
+            chronyc waitsync 10 1.0 >/dev/null 2>&1 || true
+            chronyc makestep >/dev/null 2>&1 || true
+        ) >/dev/null 2>&1 &
+        ;;
+esac
+exit 0

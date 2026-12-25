@@ -300,9 +300,28 @@ def apply_overlay(tar_url: str, sha256: str) -> list[str]:
     for p in Path("/usr/local/bin").glob("pipa-*"):
         if p.is_file():
             os.chmod(p, 0o755)
+    for p in Path("/etc/NetworkManager/dispatcher.d").glob("*"):
+        if p.is_file():
+            os.chmod(p, 0o755)
     hook = Path("/etc/kernel/postinst.d/zz-pipa-android-boot")
     if hook.is_file():
         os.chmod(hook, 0o755)
+    # Remove superseded chrony dispatcher name if present
+    legacy_disp = Path("/etc/NetworkManager/dispatcher.d/20-chrony-makestep")
+    if legacy_disp.exists():
+        legacy_disp.unlink(missing_ok=True)
+    # Ensure dconf ubuntu profile prioritizes system-db:local over system-db:ubuntu
+    dconf_ubuntu = Path("/etc/dconf/profile/ubuntu")
+    if dconf_ubuntu.is_file():
+        lines = [ln for ln in dconf_ubuntu.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip() != "system-db:local"]
+        try:
+            idx = lines.index("user-db:user") + 1
+        except ValueError:
+            idx = 0
+        lines.insert(idx, "system-db:local")
+        dconf_ubuntu.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if shutil.which("dconf"):
+            subprocess.run(["dconf", "update"], check=False)
 
     # Refresh runtime subsystems non-destructively
     subprocess.run(["systemctl", "daemon-reload"], check=False)
@@ -330,6 +349,13 @@ def apply_overlay(tar_url: str, sha256: str) -> list[str]:
     for unit in ("pipa-uclampd.service",):
         if subprocess.run(["systemctl", "is-enabled", "--quiet", unit]).returncode == 0:
             subprocess.run(["systemctl", "try-restart", unit], check=False)
+    if any(p.startswith(("/etc/chrony/", "/etc/NetworkManager/")) for p in changed_paths):
+        for unit in ("chrony.service", "NetworkManager-dispatcher.service"):
+            if subprocess.run(["systemctl", "is-enabled", "--quiet", unit]).returncode == 0:
+                subprocess.run(["systemctl", "try-restart", unit], check=False)
+    if any(p == "/etc/default/zramswap" for p in changed_paths):
+        if subprocess.run(["systemctl", "is-enabled", "--quiet", "zramswap.service"]).returncode == 0:
+            subprocess.run(["systemctl", "try-restart", "zramswap.service"], check=False)
 
     return changed_paths
 

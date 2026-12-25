@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build pipa-kernel-flasher-hook_1.4-2_all.deb
+# Build pipa-kernel-flasher-hook_1.4-3_all.deb
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${1:-$(pwd)}"
@@ -9,7 +9,7 @@ mkdir -p "$OUT_DIR"
 OUT_DIR="$(readlink -f "$OUT_DIR")"
 
 PKG_NAME="pipa-kernel-flasher-hook"
-PKG_VER="1.4-2"
+PKG_VER="1.4-3"
 PKG_ARCH="all"
 
 STAGE="$(mktemp -d /tmp/pipa-flasher-hook.XXXXXX)"
@@ -33,7 +33,7 @@ Version: ${PKG_VER}
 Architecture: ${PKG_ARCH}
 Section: admin
 Priority: optional
-Depends: initramfs-tools, mkbootimg, qbootctl, kmod
+Depends: initramfs-tools, mkbootimg, qbootctl, kmod, zstd
 Maintainer: Pipa Ubuntu <noreply@pipa.linux>
 Description: Slot-safe kernel flasher hook for the Xiaomi Pad 6 (pipa)
  Slot-safe kernel and initramfs post-update hook that builds and flashes

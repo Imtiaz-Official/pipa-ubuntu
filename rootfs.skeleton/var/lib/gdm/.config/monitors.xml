@@ -13,9 +13,9 @@
       <monitor>
         <monitorspec>
           <connector>DSI-1</connector>
-          <vendor>unknown</vendor>
-          <product>unknown</product>
-          <serial>unknown</serial>
+          <vendor>XMI</vendor>
+          <product>PIPA NT36532</product>
+          <serial>0x00000000</serial>
         </monitorspec>
         <mode>
           <width>2880</width>

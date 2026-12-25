@@ -11,8 +11,15 @@ EOF
 elif ! grep -q '^system-db:local$' /etc/dconf/profile/user; then
     echo 'system-db:local' >> /etc/dconf/profile/user
 fi
-if [[ -f /etc/dconf/profile/ubuntu ]] && ! grep -q '^system-db:local$' /etc/dconf/profile/ubuntu; then
-    echo 'system-db:local' >> /etc/dconf/profile/ubuntu
+if [[ -f /etc/dconf/profile/ubuntu ]]; then
+    if ! grep -q '^system-db:local$' /etc/dconf/profile/ubuntu; then
+        awk '
+            /^user-db:user$/ && !done { print; print "system-db:local"; done=1; next }
+            { print }
+            END { if (!done) print "system-db:local" }
+        ' /etc/dconf/profile/ubuntu > /etc/dconf/profile/ubuntu.tmp && \
+            mv /etc/dconf/profile/ubuntu.tmp /etc/dconf/profile/ubuntu
+    fi
 fi
 
 # Compile local dconf database if missing or stale

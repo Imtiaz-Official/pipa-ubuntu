@@ -198,8 +198,8 @@ class UclampDaemon:
             self.add_watch(path, IN_CREATE | IN_ONLYDIR | IN_DELETE_SELF)
         if is_interactive_cgroup(path):
             self.add_events_watch(path)
-            n = self.apply_procs_in_cgroup(path, target)
-            if schedule_empty and n == 0:
+            self.apply_procs_in_cgroup(path, target)
+            if schedule_empty:
                 self.schedule_rescan(path)
 
         if not should_watch_dir(path):
@@ -220,7 +220,7 @@ class UclampDaemon:
 
     def process_pending(self):
         if not self.pending_scans:
-            return 30.0
+            return 5.0
         now = time.monotonic()
         next_deadline = None
         for cg_dir in list(self.pending_scans.keys()):
@@ -240,8 +240,8 @@ class UclampDaemon:
             else:
                 self.pending_scans.pop(cg_dir, None)
         if next_deadline is None:
-            return 30.0
-        return max(0.01, next_deadline - now)
+            return 5.0
+        return max(0.01, min(5.0, next_deadline - now))
 
     def run(self):
         if os.path.isdir(TUNED_DIR):
@@ -268,8 +268,7 @@ class UclampDaemon:
                 raise
 
             if not rlist:
-                if USER_SLICE not in self.path_to_wd and os.path.isdir(USER_SLICE):
-                    self.sync_all()
+                self.sync_all()
                 continue
 
             try:

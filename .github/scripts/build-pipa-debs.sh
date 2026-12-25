@@ -452,7 +452,7 @@ Architecture: all
 Maintainer: Pipa Ubuntu <pipa@ubuntu.local>
 Section: net
 Priority: optional
-Depends: systemd, udev
+Depends: systemd, udev, bluez, iproute2
 Description: Configure deterministic WLAN and Bluetooth MAC addresses at boot
  Sets deterministic locally-administered MAC addresses for WLAN and Bluetooth
  interfaces using device identity.
@@ -593,24 +593,24 @@ build_flasher_hook() {
 # j) pipa-metapkg_2.0-5_arm64.deb
 # ---------------------------------------------------------------------------
 build_pipa_metapkg() {
-    log "Building pipa-metapkg_2.0-5_arm64.deb"
+    log "Building pipa-metapkg_2.0-6_arm64.deb"
     local stage="${WORK_DIR}/pipa-metapkg/stage"
     mkdir -p "${stage}/DEBIAN"
 
     cat > "${stage}/DEBIAN/control" <<'EOF'
 Package: pipa-metapkg
-Version: 2.0-5
+Version: 2.0-6
 Architecture: arm64
 Maintainer: Pipa Ubuntu <pipa@ubuntu.local>
 Section: metapackages
 Priority: optional
-Depends: linux-image-pipa, xiaomi-pipa-firmware, pipa-sound-conf, bootmac, pipa-sensors, pipa-sensor-restart, pipa-kernel-flasher-hook, qbootctl, hexagonrpc, libssc, iio-sensor-proxy
+Depends: linux-image-pipa, xiaomi-pipa-firmware, linux-firmware-qualcomm-wireless, linux-firmware-qualcomm-graphics, linux-firmware-qualcomm-misc, pipa-sound-conf, bootmac, pipa-sensors, pipa-sensor-restart, pipa-kernel-flasher-hook, qbootctl, hexagonrpc, libssc, iio-sensor-proxy, rfkill, iw, zstd
 Description: Xiaomi Pad 6 support metapackage
  Pulls in the kernel, firmware, audio, sensor, bootmac, and flasher packages
  required for Ubuntu on Xiaomi Pad 6 (pipa).
 EOF
 
-    build_deb "${stage}" "pipa-metapkg_2.0-5_arm64.deb"
+    build_deb "${stage}" "pipa-metapkg_2.0-6_arm64.deb"
 }
 
 build_xiaomi_pipa_firmware
