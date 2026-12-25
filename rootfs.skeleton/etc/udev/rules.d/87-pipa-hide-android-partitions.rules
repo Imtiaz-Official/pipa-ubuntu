@@ -1,0 +1,3 @@
+# Hide internal Qualcomm UFS (1d84000.ufshc) Android/firmware partitions from udisks2,
+# Files sidebar, and Ubuntu Dock while leaving external USB drives visible.
+SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", ENV{ID_PATH}=="platform-1d84000.ufshc-*", ENV{ID_PART_ENTRY_NAME}!="linux", ENV{UDISKS_IGNORE}="1"
