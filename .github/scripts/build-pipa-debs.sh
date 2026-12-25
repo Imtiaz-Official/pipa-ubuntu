@@ -551,20 +551,30 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-# h) pipa-sensor-restart_0.1-5_all.deb
+# h) pipa-sensor-restart (.spec-derived Version-Release)
 # ---------------------------------------------------------------------------
 build_pipa_sensor_restart() {
-    log "Building pipa-sensor-restart_0.1-5_all.deb"
     local src="${PKG_DIR}/pipa-sensor-restart/pipa-sensor-restart"
+    local spec="${PKG_DIR}/pipa-sensor-restart/pipa-sensor-restart.spec"
+    local ver="0.1"
+    local rel="6"
+    if [ -f "${spec}" ]; then
+        ver="$(sed -n 's/^Version:[[:space:]]*//p' "${spec}" | head -n1 | tr -d '\r')"
+        rel="$(sed -n 's/^Release:[[:space:]]*\([0-9]*\).*/\1/p' "${spec}" | head -n1 | tr -d '\r')"
+        ver="${ver:-0.1}"
+        rel="${rel:-6}"
+    fi
+    local deb_ver="${ver}-${rel}"
+    log "Building pipa-sensor-restart_${deb_ver}_all.deb"
     local stage="${WORK_DIR}/pipa-sensor-restart/stage"
     mkdir -p "${stage}/DEBIAN"
 
     install -Dm755 "${src}" "${stage}/usr/lib/systemd/system-sleep/pipa-sensor-restart"
     install -Dm755 "${src}" "${stage}/usr/local/bin/pipa-sensor-restart"
 
-    cat > "${stage}/DEBIAN/control" <<'EOF'
+    cat > "${stage}/DEBIAN/control" <<EOF
 Package: pipa-sensor-restart
-Version: 0.1-5
+Version: ${deb_ver}
 Architecture: all
 Maintainer: Pipa Ubuntu <pipa@ubuntu.local>
 Section: misc
@@ -575,7 +585,7 @@ Description: Systemd wakeup script restarting iio-sensor-proxy and hexagonrpcd-s
  keep sensors operational on Xiaomi Pad 6 (pipa).
 EOF
 
-    build_deb "${stage}" "pipa-sensor-restart_0.1-5_all.deb"
+    build_deb "${stage}" "pipa-sensor-restart_${deb_ver}_all.deb"
 }
 
 # ---------------------------------------------------------------------------
