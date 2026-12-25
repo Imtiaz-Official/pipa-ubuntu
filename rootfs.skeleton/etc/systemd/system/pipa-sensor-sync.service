@@ -1,11 +1,10 @@
 [Unit]
 Description=Sync Pipa GNOME/screen-rotate accelerometer claims after iio-sensor-proxy coldplug
-After=iio-sensor-proxy.service
-PartOf=iio-sensor-proxy.service
+After=hexagonrpcd-sdsp.service iio-sensor-proxy.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/pipa-sensor-sync
 
 [Install]
-WantedBy=iio-sensor-proxy.service
+WantedBy=iio-sensor-proxy.service hexagonrpcd-sdsp.service

@@ -1,18 +1,30 @@
 #!/bin/bash
 set -euo pipefail
 
-# Wait for iio-sensor-proxy async libssc/QRTR accelerometer discovery to finish
+# Wait for iio-sensor-proxy async libssc/QRTR accelerometer discovery to finish;
+# if hexagonrpcd-sdsp recovered after an SLPI crash while iio-sensor-proxy was
+# already probing, restart iio-sensor-proxy cleanly up to 3 times.
 has_accel=""
-for _ in $(seq 1 40); do
-    out="$(gdbus call --system --dest net.hadess.SensorProxy \
-        --object-path /net/hadess/SensorProxy \
-        --method org.freedesktop.DBus.Properties.Get \
-        net.hadess.SensorProxy HasAccelerometer 2>/dev/null || true)"
-    if [[ "$out" == *"true"* ]]; then
-        has_accel=1
-        break
-    fi
-    sleep 0.25
+for attempt in 1 2 3; do
+    for _ in $(seq 1 32); do
+        out="$(gdbus call --system --dest net.hadess.SensorProxy \
+            --object-path /net/hadess/SensorProxy \
+            --method org.freedesktop.DBus.Properties.Get \
+            net.hadess.SensorProxy HasAccelerometer 2>/dev/null || true)"
+        if [[ "$out" == *"true"* ]]; then
+            has_accel=1
+            break 2
+        fi
+        sleep 0.25
+    done
+
+    [[ "$attempt" -lt 3 ]] || break
+    for _ in $(seq 1 25); do
+        systemctl is-active --quiet hexagonrpcd-sdsp.service && break
+        sleep 0.2
+    done
+    sleep 1
+    systemctl restart iio-sensor-proxy.service >/dev/null 2>&1 || true
 done
 
 [[ -n "$has_accel" ]] || exit 0
