@@ -322,6 +322,8 @@ EOF
             xdg-user-dirs-gtk
             gnome-shell-extension-appindicator
             gnome-shell-extension-ubuntu-dock
+            gnome-shell-extension-manager
+            gnome-browser-connector
             ubuntu-settings
             yaru-theme-gtk
             yaru-theme-icon

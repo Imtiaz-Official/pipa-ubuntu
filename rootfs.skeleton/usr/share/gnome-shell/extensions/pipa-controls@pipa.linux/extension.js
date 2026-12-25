@@ -1167,7 +1167,7 @@ class PipaNetSpeedButton extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._label = new St.Label({
-            text: '↓ 0 B/s  ↑ 0 B/s',
+            text: '↓ 0 KB/s  ↑ 0 KB/s',
             style_class: 'pipa-netspeed-label',
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -1175,8 +1175,8 @@ class PipaNetSpeedButton extends PanelMenu.Button {
         this.add_child(box);
 
         this._ifaceItem = new PopupMenu.PopupMenuItem('Interface: --', { reactive: false });
-        this._downItem = new PopupMenu.PopupMenuItem('Download: 0 B/s (Session: 0 B)', { reactive: false });
-        this._upItem = new PopupMenu.PopupMenuItem('Upload: 0 B/s (Session: 0 B)', { reactive: false });
+        this._downItem = new PopupMenu.PopupMenuItem('Download: 0 KB/s (Total: 0 KB)', { reactive: false });
+        this._upItem = new PopupMenu.PopupMenuItem('Upload: 0 KB/s (Total: 0 KB)', { reactive: false });
         this._downItem.label.add_style_class_name('pipa-netspeed-menu-item');
         this._upItem.label.add_style_class_name('pipa-netspeed-menu-item');
         this.menu.addMenuItem(this._ifaceItem);
@@ -1240,11 +1240,11 @@ class PipaNetSpeedButton extends PanelMenu.Button {
     }
 
     _formatRate(bps) {
-        if (!Number.isFinite(bps) || bps < 1)
-            return '0 B/s';
-        if (bps < 1024)
-            return `${Math.round(bps)} B/s`;
+        if (!Number.isFinite(bps) || bps <= 0)
+            return '0 KB/s';
         const kb = bps / 1024;
+        if (kb < 0.05)
+            return '0 KB/s';
         if (kb < 1024)
             return `${kb >= 100 ? Math.round(kb) : kb.toFixed(1)} KB/s`;
         const mb = kb / 1024;
@@ -1255,16 +1255,21 @@ class PipaNetSpeedButton extends PanelMenu.Button {
     }
 
     _formatTotal(bytes) {
-        if (!Number.isFinite(bytes) || bytes < 1)
-            return '0 B';
-        const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-        let val = bytes;
+        if (!Number.isFinite(bytes) || bytes <= 0)
+            return '0 KB';
+        const kb = bytes / 1024;
+        if (kb < 0.05)
+            return '0 KB';
+        if (kb < 1024)
+            return `${kb >= 100 ? Math.round(kb) : kb.toFixed(1)} KB`;
+        const units = ['MB', 'GB', 'TB'];
+        let val = kb / 1024;
         let idx = 0;
         while (val >= 1024 && idx < units.length - 1) {
             val /= 1024;
             idx++;
         }
-        return idx === 0 ? `${Math.round(val)} B` : `${val.toFixed(val >= 100 ? 0 : 1)} ${units[idx]}`;
+        return `${val.toFixed(val >= 100 ? 0 : 1)} ${units[idx]}`;
     }
 
     _update() {
