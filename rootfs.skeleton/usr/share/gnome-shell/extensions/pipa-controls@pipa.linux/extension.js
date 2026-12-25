@@ -1166,12 +1166,18 @@ class PipaNetSpeedButton extends PanelMenu.Button {
             style_class: 'panel-status-menu-box pipa-netspeed-box',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._label = new St.Label({
-            text: '↓ 0 KB/s  ↑ 0 KB/s',
-            style_class: 'pipa-netspeed-label',
+        this._downLabel = new St.Label({
+            text: '↓ 0 KB/s',
+            style_class: 'pipa-netspeed-col',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        box.add_child(this._label);
+        this._upLabel = new St.Label({
+            text: '↑ 0 KB/s',
+            style_class: 'pipa-netspeed-col',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        box.add_child(this._downLabel);
+        box.add_child(this._upLabel);
         this.add_child(box);
 
         this._ifaceItem = new PopupMenu.PopupMenuItem('Interface: --', { reactive: false });
@@ -1299,9 +1305,12 @@ class PipaNetSpeedButton extends PanelMenu.Button {
 
         const downStr = this._formatRate(rxRate);
         const upStr = this._formatRate(txRate);
-        const nextText = `↓ ${downStr}  ↑ ${upStr}`;
-        if (this._label.text !== nextText)
-            this._label.text = nextText;
+        const nextDown = `↓ ${downStr}`;
+        const nextUp = `↑ ${upStr}`;
+        if (this._downLabel.text !== nextDown)
+            this._downLabel.text = nextDown;
+        if (this._upLabel.text !== nextUp)
+            this._upLabel.text = nextUp;
 
         if (this.menu?.isOpen) {
             this._ifaceItem.label.text = `Interface: ${snap.ifaces.length ? snap.ifaces.join(', ') : 'Offline'}`;

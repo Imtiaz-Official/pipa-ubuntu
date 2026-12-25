@@ -192,7 +192,8 @@ def installed_deb_version(name: str) -> str | None:
         if not line or "\t" not in line:
             continue
         status, ver = line.split("\t", 1)
-        if "install ok installed" in status and ver.strip():
+        parts = status.split()
+        if len(parts) >= 3 and parts[1] == "ok" and parts[2] == "installed" and ver.strip():
             return ver.strip()
     return None
 

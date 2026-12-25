@@ -113,15 +113,52 @@ export default class GjsOskExtension extends Extension {
     }
 
     _toggleKeyboard(instant = false) {
+        const now = GLib.get_monotonic_time();
+        if (this._lastToggleTime && (now - this._lastToggleTime) < 250000) {
+            return;
+        }
+        this._lastToggleTime = now;
+        if (!this.Keyboard) {
+            return;
+        }
         if (!this.Keyboard.opened) {
+            if (this.Keyboard.state == State.CLOSING && this.Keyboard.stateTimeout !== null) {
+                clearTimeout(this.Keyboard.stateTimeout);
+                this.Keyboard.stateTimeout = null;
+                this.Keyboard.state = State.CLOSED;
+            }
             this._openKeyboard(instant);
             this.Keyboard.openedFromButton = true;
             this.Keyboard.closedFromButton = false
         } else {
+            if (this.Keyboard.state == State.OPENING && this.Keyboard.stateTimeout !== null) {
+                clearTimeout(this.Keyboard.stateTimeout);
+                this.Keyboard.stateTimeout = null;
+                this.Keyboard.state = State.OPENED;
+            }
             this._closeKeyboard(instant);
             this.Keyboard.openedFromButton = false;
             this.Keyboard.closedFromButton = true;
         }
+    }
+
+    _createPanelIndicator() {
+        const indicator = new PanelMenu.Button(0, "GJS OSK Indicator", true);
+        const icon = new St.Icon({
+            gicon: new Gio.ThemedIcon({
+                name: 'input-keyboard-symbolic'
+            }),
+            style_class: 'system-status-icon'
+        });
+        indicator.add_child(icon);
+        indicator.clear_actions();
+        const clickAction = new Clutter.ClickGesture();
+        clickAction.set_recognize_on_press(true);
+        clickAction.connect('recognize', () => {
+            this._toggleKeyboard();
+        });
+        indicator.add_action(clickAction);
+        return indicator;
     }
 
 
@@ -453,26 +490,7 @@ export default class GjsOskExtension extends Extension {
         this._indicator = null;
         this.openInterval = null;
         if (this.settings.get_boolean("indicator-enabled")) {
-            this._indicator = new PanelMenu.Button(0, "GJS OSK Indicator", true);
-            let icon = new St.Icon({
-                gicon: new Gio.ThemedIcon({
-                    name: 'input-keyboard-symbolic'
-                }),
-                style_class: 'system-status-icon'
-            });
-            this._indicator.add_child(icon);
-            this._indicator.clear_actions();
-            this._indicator.connect("button-press-event", () => {
-                this._toggleKeyboard();
-                return Clutter.EVENT_STOP;
-            });
-            this._indicator.connect("touch-event", (_actor, event) => {
-                if (event.type() == Clutter.EventType.TOUCH_END) {
-                    this._toggleKeyboard();
-                    return Clutter.EVENT_STOP;
-                }
-                return Clutter.EVENT_PROPAGATE;
-            });
+            this._indicator = this._createPanelIndicator();
             Main.panel.addToStatusArea("GJS OSK Indicator", this._indicator);
         }
 
@@ -511,19 +529,7 @@ export default class GjsOskExtension extends Extension {
                     this._indicator.destroy();
                     this._indicator = null;
                 }
-                this._indicator = new PanelMenu.Button(0.0, "GJS OSK Indicator", true);
-                let icon = new St.Icon({
-                    gicon: new Gio.ThemedIcon({
-                        name: 'input-keyboard-symbolic'
-                    }),
-                    style_class: 'system-status-icon'
-                });
-                this._indicator.add_child(icon);
-
-                this._indicator.connect("button-press-event", () => this._toggleKeyboard());
-                this._indicator.connect("touch-event", (_actor, event) => {
-                    if (event.type() == Clutter.EventType.TOUCH_END) this._toggleKeyboard()
-                });
+                this._indicator = this._createPanelIndicator();
                 Main.panel.addToStatusArea("GJS OSK Indicator", this._indicator);
             } else {
                 if (this._indicator != null) {
@@ -755,8 +761,11 @@ class Keyboard extends Dialog {
         }
         this._oldMaybeHandleEvent = Main.keyboard.maybeHandleEvent
         Main.keyboard.maybeHandleEvent = (e) => {
-            let lastInputMethod = [e.type() == 11, e.type() == 11, e.type() == 7 || e.type() == 11][this.settings.get_boolean("indicator-enabled") ? this.settings.get_int("enable-tap-gesture") : 0]
-            let ac = global.stage.get_event_actor(e)
+            const tapMode = this.settings.get_boolean("indicator-enabled") ? this.settings.get_int("enable-tap-gesture") : 0;
+            let lastInputMethod = [false, e.type() == 11, e.type() == 7 || e.type() == 11][tapMode];
+            let ac = global.stage.get_event_actor(e);
+            if (!ac)
+                return false;
             if (this.contains(ac)) {
                 ac.event(e, true);
                 ac.event(e, false);
@@ -764,7 +773,7 @@ class Keyboard extends Dialog {
             } else if (ac instanceof Clutter.Text && lastInputMethod && !this.opened) {
                 this.open();
             }
-            return false
+            return false;
         }
     }
 
