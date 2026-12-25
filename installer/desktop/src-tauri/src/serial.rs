@@ -148,7 +148,7 @@ unsafe impl Send for SerialPort {}
 #[cfg(windows)]
 impl SerialPort {
     pub fn open(port: &str) -> Result<Self, String> {
-        Self::open_with_timeouts(port, 250, 5000)
+        Self::open_with_timeouts(port, 250, 30000)
     }
 
     pub fn open_with_timeouts(port: &str, read_ms: u32, write_ms: u32) -> Result<Self, String> {
@@ -205,7 +205,7 @@ impl SerialPort {
                 WriteTotalTimeoutConstant: write_ms,
             };
             SetCommTimeouts(h, &to);
-            SetupComm(h, 65536, 65536);
+            SetupComm(h, 4 * 1024 * 1024, 4 * 1024 * 1024);
             PurgeComm(h, PURGE_RXABORT | PURGE_RXCLEAR | PURGE_TXABORT | PURGE_TXCLEAR);
         }
 
@@ -450,8 +450,41 @@ pub fn probe_installer_ping(port: &str) -> bool {
     false
 }
 
+const FAST_CHUNK_BYTES: usize = 2 * 1024 * 1024;
+const FAST_ZERO_COALESCE_MAX: u64 = 128 * 1024 * 1024;
+
+fn is_all_zero(data: &[u8]) -> bool {
+    let rem_len = data.len() % 8;
+    let (head, tail) = data.split_at(data.len() - rem_len);
+    head.chunks_exact(8)
+        .all(|c| u64::from_ne_bytes(c.try_into().unwrap()) == 0)
+        && tail.iter().all(|&b| b == 0)
+}
+
+fn read_full_chunk(file: &mut File, buf: &mut [u8]) -> Result<usize, String> {
+    use std::io::Read;
+    let mut got = 0usize;
+    while got < buf.len() {
+        let n = file.read(&mut buf[got..]).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        got += n;
+    }
+    Ok(got)
+}
+
+pub(crate) fn pong_supports_flash_fast(line: &str) -> bool {
+    line.split_whitespace().any(|tok| {
+        tok == "FLASHFAST"
+            || tok
+                .strip_prefix("CAPS=")
+                .is_some_and(|caps| caps.split(',').any(|c| c == "FLASHFAST"))
+    })
+}
+
 pub(crate) fn pack_flash_frame(data: &[u8]) -> Vec<u8> {
-    if !data.is_empty() && data.iter().all(|&b| b == 0) {
+    if !data.is_empty() && is_all_zero(data) {
         let len = data.len() as u32;
         let inv = !len;
         let mut frame = Vec::with_capacity(10);
@@ -474,15 +507,76 @@ pub(crate) fn pack_flash_frame(data: &[u8]) -> Vec<u8> {
     frame
 }
 
+pub(crate) fn pack_fast_zero_frame(zlen: u64) -> Vec<u8> {
+    let wlen = (zlen >> 32) as u32;
+    let olen = zlen as u32;
+    let tag = !olen;
+    let mut frame = Vec::with_capacity(14);
+    frame.extend_from_slice(b"Z4");
+    frame.extend_from_slice(&wlen.to_be_bytes());
+    frame.extend_from_slice(&olen.to_be_bytes());
+    frame.extend_from_slice(&tag.to_be_bytes());
+    frame
+}
+
+pub(crate) fn pack_fast_frame(data: &[u8]) -> Vec<u8> {
+    if data.is_empty() {
+        let mut frame = Vec::with_capacity(14);
+        frame.extend_from_slice(b"CK");
+        frame.extend_from_slice(&0u32.to_be_bytes());
+        frame.extend_from_slice(&0u32.to_be_bytes());
+        frame.extend_from_slice(&0u32.to_be_bytes());
+        return frame;
+    }
+    if is_all_zero(data) {
+        return pack_fast_zero_frame(data.len() as u64);
+    }
+
+    let olen = data.len() as u32;
+    let crc = crc32fast::hash(data);
+    let mut encoder = flate2::write::DeflateEncoder::new(
+        Vec::with_capacity(data.len() / 2),
+        flate2::Compression::fast(),
+    );
+    if encoder.write_all(data).is_ok() {
+        if let Ok(comp) = encoder.finish() {
+            if !comp.is_empty() && comp.len() < data.len() * 9 / 10 {
+                let wlen = comp.len() as u32;
+                let mut frame = Vec::with_capacity(14 + comp.len());
+                frame.extend_from_slice(b"DF");
+                frame.extend_from_slice(&wlen.to_be_bytes());
+                frame.extend_from_slice(&olen.to_be_bytes());
+                frame.extend_from_slice(&crc.to_be_bytes());
+                frame.extend_from_slice(&comp);
+                return frame;
+            }
+        }
+    }
+
+    let mut frame = Vec::with_capacity(14 + data.len());
+    frame.extend_from_slice(b"CK");
+    frame.extend_from_slice(&olen.to_be_bytes());
+    frame.extend_from_slice(&olen.to_be_bytes());
+    frame.extend_from_slice(&crc.to_be_bytes());
+    frame.extend_from_slice(data);
+    frame
+}
+
 pub struct PipaAgentClient {
     ser: SerialPort,
+    supports_flash_fast: Option<bool>,
 }
 
 impl PipaAgentClient {
     pub fn connect(port: &str) -> Result<Self, String> {
         Ok(Self {
             ser: SerialPort::open(port)?,
+            supports_flash_fast: None,
         })
+    }
+
+    pub fn supports_flash_fast(&self) -> bool {
+        self.supports_flash_fast.unwrap_or(false)
     }
 
     pub fn ping(&mut self, retries: usize) -> Result<String, String> {
@@ -491,6 +585,7 @@ impl PipaAgentClient {
             self.ser.write_all(b"PING\n")?;
             if let Ok(line) = self.ser.read_line(Duration::from_millis(2500)) {
                 if line.starts_with("OK PONG") {
+                    self.supports_flash_fast = Some(pong_supports_flash_fast(&line));
                     return Ok(line);
                 }
             }
@@ -708,7 +803,16 @@ impl PipaAgentClient {
     where
         F: FnMut(u64, u64, f64),
     {
-        use std::io::Read;
+        let use_fast = match self.supports_flash_fast {
+            Some(v) => v,
+            None => {
+                let _ = self.ping(1);
+                self.supports_flash_fast.unwrap_or(false)
+            }
+        };
+        if use_fast {
+            return self.flash_linux_fast(root_img, progress_cb);
+        }
 
         let total_bytes = std::fs::metadata(root_img)
             .map_err(|e| format!("Failed reading {}: {}", root_img.display(), e))?
@@ -735,14 +839,7 @@ impl PipaAgentClient {
         let t0 = Instant::now();
 
         loop {
-            let mut got = 0usize;
-            while got < buf.len() {
-                let n = f.read(&mut buf[got..]).map_err(|e| e.to_string())?;
-                if n == 0 {
-                    break;
-                }
-                got += n;
-            }
+            let got = read_full_chunk(&mut f, &mut buf)?;
             if got == 0 {
                 break;
             }
@@ -782,6 +879,155 @@ impl PipaAgentClient {
         let reply = self.ser.read_line(Duration::from_secs(180))?;
         if !reply.starts_with("OK FLASHED") {
             return Err(format!("FLASH_LINUX verification/e2fsck failed: {}", reply));
+        }
+        Ok(reply)
+    }
+
+    pub fn flash_linux_fast<F>(
+        &mut self,
+        root_img: &Path,
+        mut progress_cb: F,
+    ) -> Result<String, String>
+    where
+        F: FnMut(u64, u64, f64),
+    {
+        let total_bytes = std::fs::metadata(root_img)
+            .map_err(|e| format!("Failed reading {}: {}", root_img.display(), e))?
+            .len();
+        if total_bytes == 0 {
+            return Err("root.img is empty".into());
+        }
+
+        self.ser.drain();
+        self.ser
+            .write_all(format!("FLASH_LINUX_FAST {}\n", total_bytes).as_bytes())?;
+        let hdr = self.ser.read_line(Duration::from_secs(30))?;
+        if !hdr.starts_with("READY_FLASH_FAST") {
+            return Err(format!("Tablet refused FLASH_LINUX_FAST: {}", hdr));
+        }
+        let ready = self.ser.read_line(Duration::from_secs(30))?;
+        if ready != "READY_FAST" {
+            return Err(format!("pipa_io recvfast not ready: {}", ready));
+        }
+
+        let mut f = File::open(root_img).map_err(|e| e.to_string())?;
+        let t0 = Instant::now();
+
+        std::thread::scope(|s| -> Result<(), String> {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Result<(Vec<u8>, u64), String>>(2);
+
+            s.spawn(move || {
+                let mut buf = vec![0u8; FAST_CHUNK_BYTES];
+                let mut pending_zeros: u64 = 0;
+
+                loop {
+                    match read_full_chunk(&mut f, &mut buf) {
+                        Err(e) => {
+                            let _ = tx.send(Err(e));
+                            break;
+                        }
+                        Ok(0) => {
+                            if pending_zeros > 0 {
+                                let _ = tx.send(Ok((
+                                    pack_fast_zero_frame(pending_zeros),
+                                    pending_zeros,
+                                )));
+                            }
+                            break;
+                        }
+                        Ok(got) => {
+                            let chunk = &buf[..got];
+                            if is_all_zero(chunk) {
+                                pending_zeros += got as u64;
+                                if pending_zeros >= FAST_ZERO_COALESCE_MAX {
+                                    if tx
+                                        .send(Ok((
+                                            pack_fast_zero_frame(pending_zeros),
+                                            pending_zeros,
+                                        )))
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
+                                    pending_zeros = 0;
+                                }
+                            } else {
+                                if pending_zeros > 0 {
+                                    if tx
+                                        .send(Ok((
+                                            pack_fast_zero_frame(pending_zeros),
+                                            pending_zeros,
+                                        )))
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
+                                    pending_zeros = 0;
+                                }
+                                let frame = pack_fast_frame(chunk);
+                                if tx.send(Ok((frame, got as u64))).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+
+            let send_res: Result<(), String> = (|| {
+                let mut sent = 0u64;
+                for item in rx.iter() {
+                    let (frame, raw_bytes) = item?;
+                    let mut ok_chunk = false;
+                    for _ in 0..6 {
+                        self.ser.write_all(&frame)?;
+                        let ack = self.ser.read_exact(1, Duration::from_secs(60))?;
+                        if ack[0] == b'N' {
+                            ok_chunk = true;
+                            break;
+                        }
+                        if ack[0] != b'R' {
+                            return Err(format!(
+                                "FLASH_LINUX_FAST aborted at {} bytes (ack={:?})",
+                                sent, ack[0] as char
+                            ));
+                        }
+                    }
+                    if !ok_chunk {
+                        return Err(format!(
+                            "FLASH_LINUX_FAST exceeded retries at {} bytes",
+                            sent
+                        ));
+                    }
+                    sent += raw_bytes;
+                    let el = t0.elapsed().as_secs_f64().max(0.05);
+                    let mbps = (sent as f64 / 1_048_576.0) / el;
+                    progress_cb(sent, total_bytes, mbps);
+                }
+                Ok(())
+            })();
+
+            // Close receiver before scope joins the producer so early errors never block tx.send.
+            drop(rx);
+            send_res
+        })?;
+
+        let eof_frame = pack_fast_frame(&[]);
+        self.ser.write_all(&eof_frame)?;
+        let end_ack = self.ser.read_exact(1, Duration::from_secs(60))?;
+        if end_ack[0] != b'O' {
+            return Err(format!(
+                "FLASH_LINUX_FAST EOF failed (ack={:?})",
+                end_ack[0] as char
+            ));
+        }
+
+        let reply = self.ser.read_line(Duration::from_secs(180))?;
+        if !reply.starts_with("OK FLASHED") {
+            return Err(format!(
+                "FLASH_LINUX_FAST verification/e2fsck failed: {}",
+                reply
+            ));
         }
         Ok(reply)
     }
@@ -846,5 +1092,108 @@ mod tests {
         assert_eq!(&eof[0..2], b"CK");
         assert_eq!(eof.len(), 10);
         assert_eq!(u32::from_be_bytes([eof[2], eof[3], eof[4], eof[5]]), 0);
+    }
+
+    #[test]
+    fn test_pack_fast_frame_z4_df_ck_eof() {
+        use flate2::read::DeflateDecoder;
+        use std::io::Read;
+
+        // 1. Z4 zero-fill frame via pack_fast_frame (2 MiB zeros) and pack_fast_zero_frame (128 MiB + >4 GiB)
+        let zeros = vec![0u8; FAST_CHUNK_BYTES];
+        let z4 = pack_fast_frame(&zeros);
+        assert_eq!(z4.len(), 14);
+        assert_eq!(&z4[0..2], b"Z4");
+        assert_eq!(u32::from_be_bytes([z4[2], z4[3], z4[4], z4[5]]), 0);
+        assert_eq!(
+            u32::from_be_bytes([z4[6], z4[7], z4[8], z4[9]]),
+            FAST_CHUNK_BYTES as u32
+        );
+        assert_eq!(
+            u32::from_be_bytes([z4[10], z4[11], z4[12], z4[13]]),
+            !(FAST_CHUNK_BYTES as u32)
+        );
+
+        let big_zlen: u64 = (5u64 << 32) | 0x0800_0000u64;
+        let z4_big = pack_fast_zero_frame(big_zlen);
+        assert_eq!(z4_big.len(), 14);
+        assert_eq!(&z4_big[0..2], b"Z4");
+        assert_eq!(u32::from_be_bytes([z4_big[2], z4_big[3], z4_big[4], z4_big[5]]), 5);
+        assert_eq!(
+            u32::from_be_bytes([z4_big[6], z4_big[7], z4_big[8], z4_big[9]]),
+            0x0800_0000
+        );
+        assert_eq!(
+            u32::from_be_bytes([z4_big[10], z4_big[11], z4_big[12], z4_big[13]]),
+            !0x0800_0000u32
+        );
+
+        // 2. DF raw deflate frame + DeflateDecoder round-trip
+        let compressible: Vec<u8> = b"ubuntu_pipa_ext4_block_data_0123456789abcdef"
+            .iter()
+            .copied()
+            .cycle()
+            .take(128 * 1024)
+            .collect();
+        let df = pack_fast_frame(&compressible);
+        assert_eq!(&df[0..2], b"DF");
+        let df_wlen = u32::from_be_bytes([df[2], df[3], df[4], df[5]]) as usize;
+        let df_olen = u32::from_be_bytes([df[6], df[7], df[8], df[9]]) as usize;
+        let df_tag = u32::from_be_bytes([df[10], df[11], df[12], df[13]]);
+        assert_eq!(df_olen, compressible.len());
+        assert!(df_wlen > 0 && df_wlen < compressible.len() * 9 / 10);
+        assert_eq!(df.len(), 14 + df_wlen);
+        assert_eq!(df_tag, crc32fast::hash(&compressible));
+
+        let mut dec = DeflateDecoder::new(&df[14..]);
+        let mut round_trip = Vec::new();
+        dec.read_to_end(&mut round_trip).unwrap();
+        assert_eq!(round_trip, compressible);
+
+        // 3. CK raw fallback frame for incompressible data
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut incompressible = vec![0u8; 64 * 1024];
+        for b in &mut incompressible {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *b = (state >> 24) as u8;
+        }
+        let ck = pack_fast_frame(&incompressible);
+        assert_eq!(&ck[0..2], b"CK");
+        assert_eq!(
+            u32::from_be_bytes([ck[2], ck[3], ck[4], ck[5]]) as usize,
+            incompressible.len()
+        );
+        assert_eq!(
+            u32::from_be_bytes([ck[6], ck[7], ck[8], ck[9]]) as usize,
+            incompressible.len()
+        );
+        assert_eq!(
+            u32::from_be_bytes([ck[10], ck[11], ck[12], ck[13]]),
+            crc32fast::hash(&incompressible)
+        );
+        assert_eq!(ck.len(), 14 + incompressible.len());
+        assert_eq!(&ck[14..], &incompressible[..]);
+
+        // 4. EOF frame
+        let eof = pack_fast_frame(&[]);
+        assert_eq!(eof.len(), 14);
+        assert_eq!(&eof[0..2], b"CK");
+        assert_eq!(&eof[2..14], &[0u8; 12]);
+    }
+
+    #[test]
+    fn test_pong_supports_flash_fast() {
+        assert!(pong_supports_flash_fast(
+            "OK PONG PIPA-INSTALLER v3 CAPS=FLASH64 FLASHFAST"
+        ));
+        assert!(pong_supports_flash_fast(
+            "OK PONG PIPA-INSTALLER v3 CAPS=FLASH64,FLASHFAST"
+        ));
+        assert!(!pong_supports_flash_fast(
+            "OK PONG PIPA-INSTALLER v2 CAPS=FLASH64"
+        ));
+        assert!(!pong_supports_flash_fast("OK PONG PIPA-INSTALLER v1"));
     }
 }

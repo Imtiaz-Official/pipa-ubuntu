@@ -114,6 +114,30 @@ fi
 
 log "Boot has been built to $ABOOT_IMAGE"
 
+stage_boot_file() {
+    local src="$1"
+    local dst="$2"
+    local src_real
+    [ -e "$src" ] || return 0
+    src_real="$(readlink -f "$src")"
+    [ -f "$src_real" ] || return 0
+    if [ "$src_real" = "$dst" ]; then
+        return 0
+    fi
+    cp --remove-destination -fL "$src_real" "$dst"
+}
+
+# Keep regular-file /boot artifacts updated for Pipa Boot Manager (slot_b chainloader)
+if [ -f /boot/pipa-boot.cfg ] || [ -f /pipa-boot.cfg ] || [ -f /boot/teto/teto.cfg ] || [ -f /etc/pipa-boot-manager ]; then
+    stage_boot_file "$KERNEL_IMAGE" "/boot/vmlinuz-${KERNEL_VERSION}"
+    stage_boot_file "$KERNEL_IMAGE" "/boot/vmlinuz"
+    stage_boot_file "$INITRD_IMAGE" "/boot/initrd.img-${KERNEL_VERSION}"
+    stage_boot_file "$INITRD_IMAGE" "/boot/initrd.img"
+    stage_boot_file "$DTB" "/boot/sm8250-xiaomi-pipa.dtb"
+    printf 'android-boot: Pipa Boot Manager is active; staged /boot artifacts and preserving boot_b\n'
+    exit 0
+fi
+
 # Skip hardware flashing inside chroot / image-build environments
 if [ ! -e '/dev/disk/by-partlabel/boot_a' ] || [ ! -e '/dev/disk/by-partlabel/boot_b' ]; then
     exit 0

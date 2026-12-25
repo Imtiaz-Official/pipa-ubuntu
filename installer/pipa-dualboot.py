@@ -45,6 +45,7 @@ import urllib.error
 import urllib.request
 import zipfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -747,9 +748,9 @@ class SerialTransport:
         dcb.fBitFields = 0x0001 | (1 << 4) | (1 << 12)
         k32.SetCommState(ctypes.c_void_p(h), ctypes.byref(dcb))
 
-        to = COMMTIMEOUTS(50, 0, 250, 0, 5000)
+        to = COMMTIMEOUTS(50, 0, 250, 0, 30000)
         k32.SetCommTimeouts(ctypes.c_void_p(h), ctypes.byref(to))
-        k32.SetupComm(ctypes.c_void_p(h), 65536, 65536)
+        k32.SetupComm(ctypes.c_void_p(h), 4 * 1024 * 1024, 4 * 1024 * 1024)
         k32.PurgeComm(ctypes.c_void_p(h), 0x000F)
         self._handle = h
 
@@ -1015,6 +1016,7 @@ class PipaAgentClient:
         self.port = port
         self.log = log
         self.ser = SerialTransport(port)
+        self.caps: set[str] = set()
 
     def __enter__(self) -> "PipaAgentClient":
         self.ser.open()
@@ -1030,6 +1032,10 @@ class PipaAgentClient:
             try:
                 line = self.ser.read_line(timeout=2.5)
                 if line.startswith("OK PONG"):
+                    self.caps = set()
+                    if "CAPS=" in line:
+                        for tok in line.split("CAPS=", 1)[1].split():
+                            self.caps.add(tok.strip())
                     return line
             except TimeoutError:
                 time.sleep(0.3)
@@ -1209,6 +1215,103 @@ class PipaAgentClient:
         reply = self.ser.read_line(timeout=180.0)
         if not reply.startswith("OK FLASHED"):
             raise RuntimeError(f"FLASH_LINUX verification/e2fsck failed: {reply}")
+        return reply
+
+    def flash_linux_fast(
+        self,
+        root_img: Path,
+        progress_cb: Optional[Callable[[int, int, float], None]] = None,
+    ) -> str:
+        total_bytes = root_img.stat().st_size
+        self.ser.drain()
+        self.ser.write_all(f"FLASH_LINUX_FAST {total_bytes}\n".encode("ascii"))
+        hdr = self.ser.read_line(timeout=30.0)
+        if not hdr.startswith("READY_FLASH_FAST"):
+            raise RuntimeError(f"Tablet refused FLASH_LINUX_FAST: {hdr}")
+        ready = self.ser.read_line(timeout=30.0)
+        if ready != "READY_FAST":
+            raise RuntimeError(f"pipa_io recvfast not ready: {ready}")
+
+        chunk_sz = 2 * 1024 * 1024  # 2 MiB
+        max_zero_run = 128 * 1024 * 1024  # 128 MiB
+        zero_chunk = b"\x00" * chunk_sz
+
+        def _is_zero_block(buf: bytes) -> bool:
+            if len(buf) == chunk_sz:
+                return buf == zero_chunk
+            return buf == (b"\x00" * len(buf))
+
+        pending: Optional[bytes] = None
+
+        def _next_frame(fh) -> Optional[Tuple[int, bytes]]:
+            nonlocal pending
+            if pending is not None:
+                raw = pending
+                pending = None
+            else:
+                raw = fh.read(chunk_sz)
+                if not raw:
+                    return None
+
+            if _is_zero_block(raw):
+                zlen = len(raw)
+                while zlen < max_zero_run:
+                    nxt = fh.read(chunk_sz)
+                    if not nxt:
+                        break
+                    if _is_zero_block(nxt):
+                        zlen += len(nxt)
+                    else:
+                        pending = nxt
+                        break
+                wlen = (zlen >> 32) & 0xFFFFFFFF
+                olen = zlen & 0xFFFFFFFF
+                tag = (~olen) & 0xFFFFFFFF
+                frame = b"Z4" + struct.pack(">III", wlen, olen, tag)
+                return zlen, frame
+
+            crc = zlib.crc32(raw) & 0xFFFFFFFF
+            comp_obj = zlib.compressobj(level=1, wbits=-15)
+            comp = comp_obj.compress(raw) + comp_obj.flush()
+            if len(comp) < len(raw) * 0.9:
+                frame = b"DF" + struct.pack(">III", len(comp), len(raw), crc) + comp
+            else:
+                frame = b"CK" + struct.pack(">III", len(raw), len(raw), crc) + raw
+            return len(raw), frame
+
+        t0 = time.monotonic()
+        sent = 0
+        with open(root_img, "rb") as f, ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(_next_frame, f)
+            while True:
+                item = fut.result()
+                if item is None:
+                    break
+                raw_len, frame = item
+                fut = pool.submit(_next_frame, f)
+
+                for attempt in range(6):
+                    self.ser.write_all(frame)
+                    ack = self.ser.read_exact(1, timeout=30.0)
+                    if ack == b"N":
+                        break
+                    if ack == b"R" and attempt < 5:
+                        continue
+                    raise RuntimeError(f"FLASH_LINUX_FAST chunk write aborted at {sent} bytes (ack={ack!r})")
+
+                sent += raw_len
+                if progress_cb:
+                    el = max(0.05, time.monotonic() - t0)
+                    progress_cb(sent, total_bytes, (sent / 1_048_576.0) / el)
+
+        eof_frame = b"CK" + struct.pack(">III", 0, 0, 0)
+        self.ser.write_all(eof_frame)
+        end_ack = self.ser.read_exact(1, timeout=60.0)
+        if end_ack != b"O":
+            raise RuntimeError(f"FLASH_LINUX_FAST EOF ack failed: {end_ack!r}")
+        reply = self.ser.read_line(timeout=180.0)
+        if not reply.startswith("OK FLASHED"):
+            raise RuntimeError(f"FLASH_LINUX_FAST verification/e2fsck failed: {reply}")
         return reply
 
     def reboot(self, mode: str = "bootloader") -> str:
@@ -1964,18 +2067,28 @@ class DualBootOrchestrator:
             port = self.tools.wait_for_agent(timeout=45)
             with PipaAgentClient(port, self.log) as cli:
                 pong = cli.ping()
-                if "CAPS=FLASH64" not in pong:
+                if "CAPS=FLASH64" not in pong and "FLASH64" not in cli.caps:
                     raise RuntimeError(
                         "Loaded pipa-installer-boot.img lacks 64-bit FLASH64 support required for >= 4 GiB root.img. "
                         "Download the latest PipaDualBoot-Installer.zip release."
                     )
-                res = cli.flash_linux(
-                    root_img,
-                    progress_cb=lambda d, t, m: self.progress(
-                        48 + int((d / max(t, 1)) * 40),
-                        f"Streaming linux 64-bit ({d / (1024**2):.0f}/{t / (1024**2):.0f} MiB @ {m:.1f} MB/s)...",
-                    ),
-                )
+                if "FLASHFAST" in pong or "FLASHFAST" in cli.caps:
+                    self.log("INFO", f"Using v3 FLASH_LINUX_FAST protocol ({pong})...")
+                    res = cli.flash_linux_fast(
+                        root_img,
+                        progress_cb=lambda d, t, m: self.progress(
+                            48 + int((d / max(t, 1)) * 40),
+                            f"Streaming linux fast ({d / (1024**2):.0f}/{t / (1024**2):.0f} MiB @ {m:.1f} MB/s)...",
+                        ),
+                    )
+                else:
+                    res = cli.flash_linux(
+                        root_img,
+                        progress_cb=lambda d, t, m: self.progress(
+                            48 + int((d / max(t, 1)) * 40),
+                            f"Streaming linux 64-bit ({d / (1024**2):.0f}/{t / (1024**2):.0f} MiB @ {m:.1f} MB/s)...",
+                        ),
+                    )
                 self.log("OK", f"Flashed & verified linux ({res})")
                 prov = cli.provision(env_text)
                 self.log("OK", f"Provisioned /etc/pipa-firstboot.env ({prov})")

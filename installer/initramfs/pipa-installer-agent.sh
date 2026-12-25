@@ -581,6 +581,58 @@ handle_flash_linux() {
     usb_send "OK FLASHED ${lx_dev} bytes=${total_bytes}"
 }
 
+handle_flash_linux_fast() {
+    total_bytes="$1"
+    case "$total_bytes" in
+        ''|*[!0-9]*)
+            usb_send "ERR invalid FLASH_LINUX_FAST byte count"
+            return
+            ;;
+    esac
+    if [ "$total_bytes" -le 0 ]; then
+        usb_send "ERR invalid FLASH_LINUX_FAST byte count"
+        return
+    fi
+
+    reread_sda
+    lx_dev="$(find_part_dev linux || true)"
+    if [ -z "$lx_dev" ] || [ ! -b "$lx_dev" ]; then
+        usb_send "ERR linux partition not found"
+        return
+    fi
+    if grep -q "^${lx_dev}[[:space:]]" /proc/mounts 2>/dev/null; then
+        usb_send "ERR ${lx_dev} is mounted"
+        return
+    fi
+    part_bytes="$(blockdev --getsize64 "$lx_dev" 2>/dev/null || echo 0)"
+    if [ "$part_bytes" -lt "$total_bytes" ]; then
+        usb_send "ERR linux partition (${part_bytes} B) smaller than image (${total_bytes} B)"
+        return
+    fi
+
+    screen "[CMD] FLASH_LINUX_FAST ${lx_dev} (${total_bytes} bytes, compressed/zero-skip DMA)..."
+    usb_send "READY_FLASH_FAST ${total_bytes}"
+    pipa_io recvfast "$TTY_USB" "$lx_dev" "$total_bytes"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        screen "[ERR] FLASH_LINUX_FAST transfer failed (rc=${rc})"
+        usb_send "ERR FLASH_LINUX_FAST failed rc=${rc}"
+        return
+    fi
+
+    sync
+    screen "[CMD] Running e2fsck -fy on ${lx_dev}..."
+    e2fsck -fy "$lx_dev" >/tmp/fsck.log 2>&1
+    f_rc=$?
+    sync
+    if [ "$f_rc" -gt 1 ]; then
+        usb_send "ERR e2fsck failed (rc=${f_rc})"
+        return
+    fi
+    screen "[OK] FLASH_LINUX_FAST verified cleanly on ${lx_dev}."
+    usb_send "OK FLASHED ${lx_dev} bytes=${total_bytes}"
+}
+
 handle_reboot() {
     mode="$1"
     [ -z "$mode" ] && mode="bootloader"
@@ -610,7 +662,7 @@ while true; do
     case "$cmd" in
         PING|HELLO)
             screen "[CMD] ${cmd}"
-            usb_send "OK PONG PIPA-INSTALLER v2 CAPS=FLASH64"
+            usb_send "OK PONG PIPA-INSTALLER v3 CAPS=FLASH64 FLASHFAST"
             ;;
         PROBE)
             handle_probe
@@ -629,6 +681,9 @@ while true; do
             ;;
         FLASH_LINUX)
             handle_flash_linux "$arg1"
+            ;;
+        FLASH_LINUX_FAST)
+            handle_flash_linux_fast "$arg1"
             ;;
         REBOOT)
             handle_reboot "$arg1"
