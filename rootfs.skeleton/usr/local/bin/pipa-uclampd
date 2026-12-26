@@ -27,12 +27,22 @@ USER_SLICE = os.path.join(CGROUP_ROOT, "user.slice")
 TUNED_DIR = "/etc/tuned"
 TUNED_ACTIVE_PROFILE = os.path.join(TUNED_DIR, "active_profile")
 
-# Clamp compositor (GNOME Shell) at 799 (smooth 120 Hz frames), interactive apps
-# at 640 (fits inside A77 capacity 777 without slamming Prime cpu7 to 3.19 GHz),
-# and leave background session.slice daemons unclamped (0).
-DEFAULT_INTERACTIVE_UCLAMP = 640
-SHELL_COMPOSITOR_UCLAMP = 799
+# 799/1024 (~78%) clears cpu4..6 capacity (777) so 120 Hz compositor & interactive
+# apps boost cleanly on big/Prime cores. Background session daemons stay at 0.
+DEFAULT_INTERACTIVE_UCLAMP = 799
 LOW_POWER_PROFILES = {"powersave", "low-power", "battery-saver"}
+BACKGROUND_DAEMON_PREFIXES = (
+    "evolution-",
+    "gvfs",
+    "tracker-",
+    "localsearch",
+    "tinysparql",
+    "pipewire",
+    "wireplumber",
+    "at-spi",
+    "ssh-agent",
+    "gpg-agent",
+)
 
 # Linux aarch64 syscall numbers & sched_setattr flags
 NR_SCHED_SETTATR = 274
@@ -142,11 +152,11 @@ def is_interactive_cgroup(path):
 def target_for_cgroup(cgroup_dir, base_target):
     if base_target <= 0:
         return 0
-    if "org.gnome.Shell" in cgroup_dir or "mutter" in cgroup_dir:
-        return SHELL_COMPOSITOR_UCLAMP
-    if f"{os.sep}app.slice" in cgroup_dir:
-        return base_target
-    return 0
+    leaf = os.path.basename(cgroup_dir)
+    for prefix in BACKGROUND_DAEMON_PREFIXES:
+        if prefix in leaf:
+            return 0
+    return base_target
 
 
 class UclampDaemon:
