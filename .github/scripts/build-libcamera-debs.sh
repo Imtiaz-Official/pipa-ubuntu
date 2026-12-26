@@ -71,6 +71,7 @@ PATCHES=(
     "${PKG_DIR}/libcamera/0003-libipa-Add-OV13B10-and-Hi846-camera-sensor-helpers.patch"
     "${PKG_DIR}/libcamera/0004-libcamera-sensor-Add-OV13B10-sensor-properties.patch"
     "${PKG_DIR}/libcamera/0005-ipa-simple-Add-OV13B10-and-Hi846-tuning-files.patch"
+    "${PKG_DIR}/libcamera/0006-ipa-simple-Speed-up-startup-AGC-convergence.patch"
 )
 
 SOURCE_FORMAT=""
@@ -115,7 +116,9 @@ grep -q "'ov13b10.yaml'" src/ipa/simple/data/meson.build || die "SimpleIPA meson
 
 export DEBEMAIL="pipa-builder@ubuntu.local"
 export DEBFULLNAME="Pipa Ubuntu Builder"
-dch --local "+pipa" --distribution "$(dpkg-parsechangelog -S Distribution)" "Add Xiaomi Pad 6 ov13b10/hi846 SoftISP support"
+UPSTREAM_VER="$(dpkg-parsechangelog -S Version)"
+PIPA_LIBCAM_REV=2
+dch --newversion "${UPSTREAM_VER}+pipa${PIPA_LIBCAM_REV}" --distribution "$(dpkg-parsechangelog -S Distribution)" "Add Xiaomi Pad 6 ov13b10/hi846 SoftISP tuning and fast startup AGC"
 
 LIBCAMERA_EVR="$(dpkg-parsechangelog -S Version)"
 log "Building libcamera version ${LIBCAMERA_EVR}"
