@@ -22,7 +22,7 @@ except (ImportError, ValueError):
     GLibUnix = None
 
 CONNECTOR = "DSI-1"
-STANDARD_RATES = (60, 90, 120, 144)
+STANDARD_RATES = (60, 90, 120)
 LOW_BATTERY_PCT = 20.0
 DEFAULT_CONF = {
     "auto": 0,

@@ -44,6 +44,11 @@ const CHARGE_CONF_PATH = '/etc/pipa-charge-ctl.conf';
 
 const A11Y_APPS_SCHEMA = 'org.gnome.desktop.a11y.applications';
 const A11Y_OSK_KEY = 'screen-keyboard-enabled';
+const SHELL_SCHEMA = 'org.gnome.shell';
+const ENABLED_EXTENSIONS_KEY = 'enabled-extensions';
+const GJSOSK_UUID = 'gjsosk@vishram1123.com';
+const GJSOSK_INDICATOR_SCHEMA = 'org.gnome.shell.extensions.gjsosk.indicator';
+const GJSOSK_VISIBLE_KEY = 'keyboard-visible';
 const TOUCHPAD_SCHEMA = 'org.gnome.desktop.peripherals.touchpad';
 const TOUCHPAD_EVENTS_KEY = 'send-events';
 const POWER_SETTINGS_SCHEMA = 'org.gnome.settings-daemon.plugins.power';
@@ -53,7 +58,6 @@ const REFRESH_OPTIONS = [
     { id: '60', hz: 60, label: '60' },
     { id: '90', hz: 90, label: '90' },
     { id: '120', hz: 120, label: '120' },
-    { id: '144', hz: 144, label: '144' },
     { id: 'auto', hz: null, label: 'Auto' },
 ];
 
@@ -300,6 +304,12 @@ class PipaControlsToggle extends QuickMenuToggle {
 
         this._settings = ext.getSettings();
         this._a11ySettings = new Gio.Settings({ schema_id: A11Y_APPS_SCHEMA });
+        this._shellSettings = new Gio.Settings({ schema_id: SHELL_SCHEMA });
+        const schemaSource = Gio.SettingsSchemaSource.get_default();
+        const gjsoskSchema = schemaSource?.lookup(GJSOSK_INDICATOR_SCHEMA, true);
+        this._gjsoskSettings = gjsoskSchema && gjsoskSchema.has_key(GJSOSK_VISIBLE_KEY)
+            ? new Gio.Settings({ settings_schema: gjsoskSchema })
+            : null;
         this._touchpadSettings = new Gio.Settings({ schema_id: TOUCHPAD_SCHEMA });
         this._powerSettings = new Gio.Settings({ schema_id: POWER_SETTINGS_SCHEMA });
 
@@ -393,8 +403,13 @@ class PipaControlsToggle extends QuickMenuToggle {
                 this._onBypassToggled(!this._bypassBtn.checked);
         });
         this._oskBtn = createPillButton(_('OSK'), 'input-keyboard-symbolic', () => {
-            if (!this._syncingUi)
+            if (this._syncingUi)
+                return;
+            if (this._isGjsoskActive()) {
+                this._gjsoskSettings.set_boolean(GJSOSK_VISIBLE_KEY, !this._oskBtn.checked);
+            } else {
                 this._a11ySettings.set_boolean(A11Y_OSK_KEY, !this._oskBtn.checked);
+            }
         });
         this._touchpadBtn = createPillButton(_('Pad'), 'input-touchpad-symbolic', () => {
             if (!this._syncingUi)
@@ -452,10 +467,10 @@ class PipaControlsToggle extends QuickMenuToggle {
         try {
             const monitor = Main.layoutManager.primaryMonitor;
             const logicalH = monitor?.height ?? 800;
-            const maxH = Math.max(120, Math.round(logicalH * 0.26));
+            const maxH = Math.max(180, Math.round(logicalH * 0.42));
             this._scrollView.style = `max-height: ${maxH}px;`;
         } catch {
-            this._scrollView.style = 'max-height: 190px;';
+            this._scrollView.style = 'max-height: 320px;';
         }
     }
 
@@ -476,6 +491,14 @@ class PipaControlsToggle extends QuickMenuToggle {
         this._a11yHandlerId = this._a11ySettings.connect(`changed::${A11Y_OSK_KEY}`, () => {
             this._syncInputSwitches();
         });
+        this._shellExtHandlerId = this._shellSettings.connect(`changed::${ENABLED_EXTENSIONS_KEY}`, () => {
+            this._syncInputSwitches();
+        });
+        this._gjsoskHandlerId = this._gjsoskSettings
+            ? this._gjsoskSettings.connect(`changed::${GJSOSK_VISIBLE_KEY}`, () => {
+                this._syncInputSwitches();
+            })
+            : null;
 
         this._touchpadHandlerId = this._touchpadSettings.connect(`changed::${TOUCHPAD_EVENTS_KEY}`, () => {
             this._syncInputSwitches();
@@ -566,12 +589,21 @@ class PipaControlsToggle extends QuickMenuToggle {
             this._settings.set_string('refresh-mode', 'manual');
     }
 
+    _isGjsoskActive() {
+        if (!this._gjsoskSettings || !this._shellSettings)
+            return false;
+        const enabled = this._shellSettings.get_strv(ENABLED_EXTENSIONS_KEY);
+        return enabled.includes(GJSOSK_UUID);
+    }
+
     _syncInputSwitches() {
         if (!this._oskBtn || !this._touchpadBtn)
             return;
         this._syncingUi = true;
         try {
-            this._oskBtn.checked = this._a11ySettings.get_boolean(A11Y_OSK_KEY);
+            this._oskBtn.checked = this._isGjsoskActive()
+                ? this._gjsoskSettings.get_boolean(GJSOSK_VISIBLE_KEY)
+                : this._a11ySettings.get_boolean(A11Y_OSK_KEY);
             this._touchpadBtn.checked =
                 this._touchpadSettings.get_string(TOUCHPAD_EVENTS_KEY) !== 'disabled';
             if (this._autoBrightBtn && this._powerSettings)
@@ -627,8 +659,6 @@ class PipaControlsToggle extends QuickMenuToggle {
             return 60;
         if (!acOnline && capacity !== null && capacity <= 20)
             return 60;
-        if (this._activeProfile === 'performance' || acOnline)
-            return 144;
         return 120;
     }
 
@@ -1155,6 +1185,14 @@ class PipaControlsToggle extends QuickMenuToggle {
             this._a11ySettings.disconnect(this._a11yHandlerId);
             this._a11yHandlerId = null;
         }
+        if (this._shellExtHandlerId && this._shellSettings) {
+            this._shellSettings.disconnect(this._shellExtHandlerId);
+            this._shellExtHandlerId = null;
+        }
+        if (this._gjsoskHandlerId && this._gjsoskSettings) {
+            this._gjsoskSettings.disconnect(this._gjsoskHandlerId);
+            this._gjsoskHandlerId = null;
+        }
         if (this._touchpadHandlerId && this._touchpadSettings) {
             this._touchpadSettings.disconnect(this._touchpadHandlerId);
             this._touchpadHandlerId = null;
@@ -1184,6 +1222,8 @@ class PipaControlsToggle extends QuickMenuToggle {
 
         this._settings = null;
         this._a11ySettings = null;
+        this._shellSettings = null;
+        this._gjsoskSettings = null;
         this._touchpadSettings = null;
         this._powerSettings = null;
 

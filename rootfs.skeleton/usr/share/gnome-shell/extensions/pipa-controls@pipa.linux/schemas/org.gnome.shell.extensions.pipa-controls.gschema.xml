@@ -5,7 +5,7 @@
     <key name="refresh-mode" type="s">
       <default>'manual'</default>
       <summary>Display refresh rate mode</summary>
-      <description>Selected refresh rate mode: 'manual', '60', '90', '120', '144', or 'auto' (Dynamic Auto).</description>
+      <description>Selected refresh rate mode: 'manual', '60', '90', '120', or 'auto' (Dynamic Auto).</description>
     </key>
     <key name="charge-limit-pct" type="i">
       <range min="60" max="95"/>

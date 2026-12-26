@@ -70,6 +70,7 @@ cd "${SRC_DIR}"
 PATCHES=(
     "${PKG_DIR}/libcamera/0003-libipa-Add-OV13B10-and-Hi846-camera-sensor-helpers.patch"
     "${PKG_DIR}/libcamera/0004-libcamera-sensor-Add-OV13B10-sensor-properties.patch"
+    "${PKG_DIR}/libcamera/0005-ipa-simple-Add-OV13B10-and-Hi846-tuning-files.patch"
 )
 
 SOURCE_FORMAT=""
@@ -108,6 +109,9 @@ fi
 grep -q 'CameraSensorHelperOv13b10' src/ipa/libipa/camera_sensor_helper.cpp || die "ov13b10 helper patch verification failed"
 grep -q 'CameraSensorHelperHi846' src/ipa/libipa/camera_sensor_helper.cpp || die "hi846 helper patch verification failed"
 grep -q '"ov13b10"' src/libcamera/sensor/camera_sensor_properties.cpp || die "ov13b10 properties patch verification failed"
+test -f src/ipa/simple/data/hi846.yaml || die "hi846 SimpleIPA yaml missing"
+test -f src/ipa/simple/data/ov13b10.yaml || die "ov13b10 SimpleIPA yaml missing"
+grep -q "'ov13b10.yaml'" src/ipa/simple/data/meson.build || die "SimpleIPA meson registration failed"
 
 export DEBEMAIL="pipa-builder@ubuntu.local"
 export DEBFULLNAME="Pipa Ubuntu Builder"

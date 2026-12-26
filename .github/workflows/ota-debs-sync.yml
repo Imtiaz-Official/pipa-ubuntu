@@ -253,6 +253,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: main
 
       - uses: actions/download-artifact@v8
         with:
@@ -286,13 +288,14 @@ jobs:
           fi
 
           if [ "${{ needs.build-libcamera.result }}" = "skipped" ]; then
-            gh release download ota-latest -p "libcamera*.deb" -D ota-dist || true
+            gh release download ota-latest -p "libcamera*.deb" -p "gstreamer1.0-libcamera*.deb" -D ota-dist || true
             if [ -z "${LIBCAM_EVR:-}" ]; then
               gh release download ota-latest -p "ota-manifest.json" -D prev || true
               [ -s prev/ota-manifest.json ] && LIBCAM_EVR="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("libcamera_evr",""))' prev/ota-manifest.json)" || true
             fi
           fi
 
+          BUILDER_SHA="$(git rev-parse HEAD | cut -c1-12)"
           chmod +x .github/scripts/build-ota-overlay.sh .github/scripts/generate-ota-manifest.py
           .github/scripts/build-ota-overlay.sh rootfs.skeleton ota-dist/pipa-ota-overlay.tar.gz
 

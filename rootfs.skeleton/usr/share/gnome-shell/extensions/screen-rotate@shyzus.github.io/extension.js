@@ -168,6 +168,8 @@ export default class ScreenAutoRotateExtension extends Extension {
     const portraitRightOsk = this._settings.get_boolean('portrait-right-osk');
     const portraitLeftOsk = this._settings.get_boolean('portrait-left-osk');
     const landscapeFlippedOsk = this._settings.get_boolean('landscape-flipped-osk');
+    if (!landscapeOsk && !portraitRightOsk && !portraitLeftOsk && !landscapeFlippedOsk)
+      return;
     switch (target) {
       case 0:
         this._a11yApplicationsSettings.set_boolean(SHOW_KEYBOARD, landscapeOsk);
@@ -189,6 +191,8 @@ export default class ScreenAutoRotateExtension extends Extension {
     const dorPortraitRight = this._settings.get_boolean('dor-touchpad-portrait-right');
     const dorPortraitLeft = this._settings.get_boolean('dor-touchpad-portrait-left');
     const dorLandscapeFlipped = this._settings.get_boolean('dor-touchpad-landscape-flipped');
+    if (!dorLandscape && !dorPortraitRight && !dorPortraitLeft && !dorLandscapeFlipped)
+      return;
 
     let setting_value = undefined;
 
