@@ -129,7 +129,7 @@ def launch_gui() -> int:
             page = Adw.PreferencesPage()
             self.stack.add_titled_with_icon(page, "status", "Status", "network-workgroup-symbolic")
 
-            grp_main = Adw.PreferencesGroup(title="System Routing", description="Intercepts outbound TCP & DNS transparently via nftables and FakeIP (no proxy env vars needed).")
+            grp_main = Adw.PreferencesGroup(title="System Routing", description=GLib.markup_escape_text("Intercepts outbound TCP & DNS transparently via nftables and FakeIP (no proxy env vars needed).", -1))
             page.add(grp_main)
 
             self.status_row = Adw.SwitchRow(title="Proxifier Active", subtitle="Checking daemon...")
@@ -187,7 +187,10 @@ def launch_gui() -> int:
                     auth = f" (auth: {proxy.get('username')})" if proxy.get("username") else ""
                     sub = f"{ptype}  {proxy.get('host')}:{proxy.get('port')}{auth}"
 
-                row = Adw.ActionRow(title=str(proxy.get("name", "Proxy")), subtitle=sub)
+                row = Adw.ActionRow(
+                    title=GLib.markup_escape_text(str(proxy.get("name", "Proxy")), -1),
+                    subtitle=GLib.markup_escape_text(sub, -1),
+                )
                 sw = Gtk.Switch(active=bool(proxy.get("enabled", True)), valign=Gtk.Align.CENTER)
                 sw.connect("notify::active", lambda s, _p, i=idx: self._toggle_proxy(i, s.get_active()))
                 row.add_prefix(sw)
@@ -245,7 +248,10 @@ def launch_gui() -> int:
                 act = str(rule.get("action", "direct"))
                 act_label = labels_by_act.get(act, act)
                 sub = f"Apps: {rule.get('apps', '*')}  |  Hosts: {rule.get('hosts', '*')}  |  Ports: {rule.get('ports', '*')}  ->  {act_label}"
-                row = Adw.ActionRow(title=str(rule.get("name", "Rule")), subtitle=sub)
+                row = Adw.ActionRow(
+                    title=GLib.markup_escape_text(str(rule.get("name", "Rule")), -1),
+                    subtitle=GLib.markup_escape_text(sub, -1),
+                )
                 row.set_subtitle_lines(2)
 
                 sw = Gtk.Switch(active=bool(rule.get("enabled", True)), valign=Gtk.Align.CENTER)
@@ -611,7 +617,10 @@ def launch_gui() -> int:
                 title = f"{c.get('process', 'unknown')}{pid_s}  ->  {c.get('target')}"
                 err_s = f"  [{c['error']}]" if c.get("error") else ""
                 sub = f"{c.get('time')}  |  Rule: {c.get('rule')}  |  Via: {c.get('action')}  |  TX {_fmt_bytes(c.get('tx_bytes', 0))} / RX {_fmt_bytes(c.get('rx_bytes', 0))}{err_s}"
-                row = Adw.ActionRow(title=title, subtitle=sub)
+                row = Adw.ActionRow(
+                    title=GLib.markup_escape_text(title, -1),
+                    subtitle=GLib.markup_escape_text(sub, -1),
+                )
                 badge = Gtk.Label(label=str(c.get("status", "")), valign=Gtk.Align.CENTER, css_classes=["caption", "dim-label"])
                 row.add_suffix(badge)
                 self.conn_list.append(row)
