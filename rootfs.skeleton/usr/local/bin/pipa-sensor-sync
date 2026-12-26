@@ -1,39 +1,112 @@
 #!/bin/bash
 set -euo pipefail
 
-# Wait for iio-sensor-proxy async libssc/QRTR accelerometer discovery to finish;
-# if hexagonrpcd-sdsp recovered after an SLPI crash while iio-sensor-proxy was
-# already probing, restart iio-sensor-proxy cleanly up to 3 times.
-has_accel=""
-for attempt in 1 2 3; do
-    for _ in $(seq 1 32); do
-        out="$(gdbus call --system --dest net.hadess.SensorProxy \
-            --object-path /net/hadess/SensorProxy \
-            --method org.freedesktop.DBus.Properties.Get \
-            net.hadess.SensorProxy HasAccelerometer 2>/dev/null || true)"
-        if [[ "$out" == *"true"* ]]; then
-            has_accel=1
-            break 2
-        fi
-        sleep 0.25
-    done
+# Wait for SLPI/hexagonrpcd-sdsp sensor registry initialization (which retries
+# read-only temp.json/sns_reg_version opens for ~42-45s on each SLPI attach)
+# and QRTR SSC service registration before giving up or restarting
+# iio-sensor-proxy, using monotonic /proc/uptime so chrony clock steps do not
+# truncate the wait budget.
 
-    [[ "$attempt" -lt 3 ]] || break
-    for _ in $(seq 1 25); do
-        systemctl is-active --quiet hexagonrpcd-sdsp.service && break
-        sleep 0.2
+uptime_s() {
+    cut -d. -f1 /proc/uptime
+}
+
+has_accel() {
+    local out
+    out="$(gdbus call --system --timeout 2 --dest net.hadess.SensorProxy \
+        --object-path /net/hadess/SensorProxy \
+        --method org.freedesktop.DBus.Properties.Get \
+        net.hadess.SensorProxy HasAccelerometer 2>/dev/null || true)"
+    [[ "$out" == *"true"* ]]
+}
+
+ssc_qrtr_ready() {
+    if ! command -v qrtr-lookup >/dev/null 2>&1; then
+        return 0
+    fi
+    qrtr-lookup 2>/dev/null | grep -qE '^[[:space:]]*400[[:space:]]'
+}
+
+hexagon_registry_busy() {
+    systemctl is-active --quiet hexagonrpcd-sdsp.service || return 1
+    journalctl -u hexagonrpcd-sdsp.service --since "3 seconds ago" -q --no-pager 2>/dev/null \
+        | grep -qE 'temp\.json|sns_reg_version'
+}
+
+wait_slpi_settled() {
+    local deadline="$1"
+    local wait_start
+    wait_start="$(uptime_s)"
+    while [[ "$(uptime_s)" -lt "$deadline" ]]; do
+        if has_accel; then
+            return 0
+        fi
+        if systemctl is-active --quiet hexagonrpcd-sdsp.service; then
+            if ssc_qrtr_ready && ! hexagon_registry_busy; then
+                sleep 0.5
+                return 0
+            fi
+        elif [[ "$(uptime_s)" -ge $((wait_start + 15)) ]]; then
+            return 1
+        fi
+        sleep 1
     done
-    sleep 1
-    systemctl restart iio-sensor-proxy.service >/dev/null 2>&1 || true
+    return 1
+}
+
+start_up="$(uptime_s)"
+total_deadline=$((start_up + 115))
+has_accel_ok=""
+
+for _ in $(seq 1 6); do
+    if has_accel; then
+        has_accel_ok=1
+        break
+    fi
+    sleep 0.5
 done
 
-[[ -n "$has_accel" ]] || exit 0
+if [[ -z "$has_accel_ok" ]]; then
+    wait_slpi_settled $((start_up + 65)) || true
+    for _ in $(seq 1 10); do
+        if has_accel; then
+            has_accel_ok=1
+            break
+        fi
+        sleep 0.5
+    done
+fi
+
+if [[ -z "$has_accel_ok" ]]; then
+    for attempt in 1 2 3 4; do
+        [[ "$(uptime_s)" -lt "$total_deadline" ]] || break
+        for _ in $(seq 1 25); do
+            systemctl is-active --quiet hexagonrpcd-sdsp.service && break
+            sleep 0.2
+        done
+        while [[ "$(uptime_s)" -lt "$total_deadline" ]] && hexagon_registry_busy; do
+            sleep 1
+        done
+        [[ "$(uptime_s)" -lt "$total_deadline" ]] || break
+        systemctl restart iio-sensor-proxy.service >/dev/null 2>&1 || true
+        for _ in $(seq 1 24); do
+            if has_accel; then
+                has_accel_ok=1
+                break 2
+            fi
+            [[ "$(uptime_s)" -lt "$total_deadline" ]] || break 2
+            sleep 0.5
+        done
+    done
+fi
+
+[[ -n "$has_accel_ok" ]] || exit 0
 sleep 0.3
 
 # If a graphical session already claimed ClaimAccelerometer() before libssc
 # finished probing, both orientation and tilt stay 'undefined'. Briefly cycling
 # orientation-lock forces GNOME Shell and screen-rotate to re-claim cleanly.
-props="$(gdbus call --system --dest net.hadess.SensorProxy \
+props="$(gdbus call --system --timeout 2 --dest net.hadess.SensorProxy \
     --object-path /net/hadess/SensorProxy \
     --method org.freedesktop.DBus.Properties.GetAll \
     net.hadess.SensorProxy 2>/dev/null || true)"

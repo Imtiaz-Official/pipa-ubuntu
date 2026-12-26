@@ -1,0 +1,9 @@
+#!/bin/sh
+# Sync Wi-Fi regulatory domain from system timezone on interface activation / connectivity change
+case "${2:-}" in
+    up|connectivity-change)
+        [ "${1:-}" = "lo" ] && exit 0
+        [ -x /usr/local/bin/pipa-wifi-regdom ] && /usr/local/bin/pipa-wifi-regdom
+        ;;
+esac
+exit 0

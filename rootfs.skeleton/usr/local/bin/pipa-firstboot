@@ -13,7 +13,7 @@ TARGET_USER=""
 build_user_groups() {
     local groups=()
     local g
-    for g in sudo wheel audio video plugdev render input; do
+    for g in sudo wheel audio video plugdev render input adm systemd-journal; do
         if getent group "$g" >/dev/null 2>&1; then
             groups+=("$g")
         fi
@@ -82,6 +82,13 @@ fi
 if [[ -n "${PIPA_HOSTNAME:-}" ]] && [[ "$PIPA_HOSTNAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}$ ]]; then
     printf '%s\n' "$PIPA_HOSTNAME" > /etc/hostname
     hostname "$PIPA_HOSTNAME" || true
+    if [[ -f /etc/hosts ]]; then
+        if grep -qE '^127\.0\.1\.1[[:space:]]' /etc/hosts; then
+            sed -i "s/^127\.0\.1\.1[[:space:]].*/127.0.1.1\t${PIPA_HOSTNAME}/" /etc/hosts
+        else
+            printf '127.0.1.1\t%s\n' "$PIPA_HOSTNAME" >> /etc/hosts
+        fi
+    fi
 fi
 
 if [[ -n "${PIPA_TIMEZONE:-}" ]] && [[ -e "/usr/share/zoneinfo/$PIPA_TIMEZONE" ]]; then

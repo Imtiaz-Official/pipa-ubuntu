@@ -4,6 +4,7 @@ After=hexagonrpcd-sdsp.service iio-sensor-proxy.service
 
 [Service]
 Type=oneshot
+TimeoutStartSec=130s
 ExecStart=/usr/local/bin/pipa-sensor-sync
 
 [Install]

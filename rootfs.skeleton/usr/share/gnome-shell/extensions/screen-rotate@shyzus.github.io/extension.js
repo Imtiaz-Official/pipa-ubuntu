@@ -76,6 +76,7 @@ export default class ScreenAutoRotateExtension extends Extension {
     *  Quick Toggle to be undefined for a brief moment.
     */
     this._timeoutId = setTimeout(() => {
+      this._timeoutId = null;
       if (!this._settings || !this._orientation_settings || !this._sensor_proxy) {
         return;
       }
@@ -311,8 +312,10 @@ export default class ScreenAutoRotateExtension extends Extension {
     this._settings.disconnect(this._manual_flip_settings_handler);
     this._settings.disconnect(this._hide_lock_rotate_settings_handler);
     this._settings = null;
-    clearTimeout(this._timeoutId);
-    this._timeoutId = null;
+    if (this._timeoutId) {
+      clearTimeout(this._timeoutId);
+      this._timeoutId = null;
+    }
     this._remove_manual_flip();
     this._sensor_proxy.destroy();
     this._orientation_settings.disconnect(this._orientation_settings_handler);

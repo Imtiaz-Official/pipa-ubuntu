@@ -1,0 +1,70 @@
+#!/bin/sh
+# initramfs-tools hook for Xiaomi Pad 6 (pipa) Adreno A650 GPU and panel firmware.
+# Bundles early-boot GPU firmware (a650_sqe, a650_gmu, a650_zap) so builtin
+# msm_dpu / adreno does not fail direct firmware loads before rootfs mounts.
+
+set -e
+
+PREREQ=""
+prereqs()
+{
+    echo "$PREREQ"
+}
+
+case "${1:-}" in
+    prereqs)
+        prereqs
+        exit 0
+        ;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+copy_fw_if_present()
+{
+    _fw_rel="$1"
+    for _fw_suffix in "" ".zst" ".xz"; do
+        if [ -e "${DESTDIR}/lib/firmware/${_fw_rel}${_fw_suffix}" ] \
+            || [ -e "${DESTDIR}/usr/lib/firmware/${_fw_rel}${_fw_suffix}" ]; then
+            return 0
+        fi
+    done
+
+    for _fw_dir in /usr/lib/firmware /lib/firmware; do
+        for _fw_suffix in "" ".zst" ".xz"; do
+            _fw_src="${_fw_dir}/${_fw_rel}${_fw_suffix}"
+            if [ -e "${_fw_src}" ]; then
+                copy_file firmware "${_fw_src}" "/lib/firmware/${_fw_rel}${_fw_suffix}" || true
+                return 0
+            fi
+        done
+    done
+}
+
+# Adreno A650 GPU firmware (SQE, GMU, and any additional a650_* blobs)
+for _dir in /usr/lib/firmware/qcom /lib/firmware/qcom; do
+    [ -d "${_dir}" ] || continue
+    for _src in "${_dir}"/a650_*; do
+        [ -e "${_src}" ] || continue
+        _base="${_src##*/}"
+        _rel="qcom/${_base}"
+        _rel="${_rel%.zst}"
+        _rel="${_rel%.xz}"
+        copy_fw_if_present "${_rel}"
+    done
+done
+
+# Explicit GPU firmware fallbacks and Xiaomi Pad 6 (pipa) signed zap shader
+for _rel in \
+    qcom/a650_sqe.fw \
+    qcom/a650_gmu.bin \
+    qcom/sm8250/xiaomi/pipa/a650_zap.mbn; do
+    copy_fw_if_present "${_rel}"
+done
+
+# Novatek panel/touch firmware fallback (normally handled by pipa-nvtfw)
+for _rel in \
+    novatek/nt36532_csot.bin \
+    novatek/nt36532_tianma.bin; do
+    copy_fw_if_present "${_rel}"
+done

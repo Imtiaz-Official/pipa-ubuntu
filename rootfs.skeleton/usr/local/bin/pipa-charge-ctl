@@ -55,7 +55,7 @@ def write_val(path: Path, val: str | int) -> bool:
 
 
 def load_config() -> dict[str, int]:
-    cfg = {"limit": 0, "pps": 1}
+    cfg = {"limit": 0, "pps": 1, "bypass": 0}
     if CONF_PATH.exists():
         for line in CONF_PATH.read_text().splitlines():
             line = line.strip()
@@ -75,6 +75,7 @@ def save_config(cfg: dict[str, int]) -> None:
         "# Pipa Smart Charge configuration",
         f"limit={cfg['limit']}",
         f"pps={cfg['pps']}",
+        f"bypass={cfg['bypass']}",
     ]
     CONF_PATH.write_text("\n".join(lines) + "\n")
 
@@ -82,8 +83,12 @@ def save_config(cfg: dict[str, int]) -> None:
 def tcpm_supports_pps(tcpm_dir: Path | None) -> bool:
     if not tcpm_dir:
         return False
+    # Fixed-only PD adapters still list PD_PPS in tcpm usb_type; check actual partner PDOs.
+    pdo_caps = glob.glob("/sys/class/typec/port*-partner/usb_power_delivery/source-capabilities/*:programmable_supply")
+    if pdo_caps:
+        return True
     usb_type = read_str(tcpm_dir / "usb_type", "")
-    return "PD_PPS" in usb_type
+    return "[PD_PPS]" in usb_type or "[PD_PPS_SPR_AVS]" in usb_type
 
 
 def bq_supports_pps_control() -> bool:
@@ -159,8 +164,18 @@ def cmd_status() -> int:
 
     print("=== Policy (/etc/pipa-charge-ctl.conf) ===")
     lim_str = f"{cfg['limit']}% (bypass above)" if cfg["limit"] > 0 else "off (100%)"
-    print(f"  Limit:   {lim_str}  |  33W PPS auto: {'on' if cfg['pps'] else 'off'}")
+    print(f"  Limit:   {lim_str}  |  33W PPS auto: {'on' if cfg['pps'] else 'off'}  |  Manual bypass: {'on' if cfg['bypass'] else 'off'}")
     return 0
+
+
+def wait_for_pps_contract(tcpm_dir: Path, timeout_s: float = 1.5) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        usb_type = read_str(tcpm_dir / "usb_type", "")
+        if "[PD_PPS]" in usb_type or "[PD_PPS_SPR_AVS]" in usb_type:
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def run_daemon() -> int:
@@ -175,6 +190,8 @@ def run_daemon() -> int:
 
     pps_active = False
     target_mv = 8000
+    pps_backoff_until = 0.0
+    was_usb_on = False
 
     try:
         while running:
@@ -188,13 +205,26 @@ def run_daemon() -> int:
             if not usb_on:
                 if pps_active:
                     stop_pps_pump(tcpm_dir)
-                    write_val(PM8150B_DIR / "input_suspend", 0)
                     pps_active = False
+                if was_usb_on or (not cfg["bypass"] and (read_int(PM8150B_DIR / "input_suspend", 0) or 0) == 2):
+                    write_val(PM8150B_DIR / "input_suspend", 0 if not cfg["bypass"] else 2)
+                was_usb_on = False
+                pps_backoff_until = 0.0
                 time.sleep(5)
                 continue
+            was_usb_on = True
 
             limit = cfg["limit"]
             cur_susp = read_int(PM8150B_DIR / "input_suspend", 0) or 0
+
+            if cfg["bypass"]:
+                if pps_active:
+                    stop_pps_pump(tcpm_dir)
+                    pps_active = False
+                if cur_susp != 2:
+                    write_val(PM8150B_DIR / "input_suspend", 2)
+                time.sleep(3)
+                continue
 
             # 1. Conservation / Bypass limit check
             if limit > 0:
@@ -204,10 +234,12 @@ def run_daemon() -> int:
                         pps_active = False
                     if cur_susp != 2:
                         write_val(PM8150B_DIR / "input_suspend", 2)
+                        print(f"Charge limit {limit}% reached ({cap}%): enabling bypass", flush=True)
                     time.sleep(3)
                     continue
                 if cap <= max(limit - 5, 5) and cur_susp == 2 and not pps_active:
                     write_val(PM8150B_DIR / "input_suspend", 0)
+                    print(f"Charge dropped to {cap}%: resuming normal charging", flush=True)
 
             # 2. Safe 33W PPS Charge-Pump coordination (when kernel exposes bq2597x online)
             max_pps_cap = 78 if limit == 0 else min(78, limit - 2)
@@ -220,9 +252,9 @@ def run_daemon() -> int:
                 and temp_c < 42.0
             )
 
-            if not pps_active and can_pps and tcpm_dir:
-                # Switch tcpm to PPS and pre-align VBUS = 2 * VBAT + 300 mV
-                if write_val(tcpm_dir / "online", 2):
+            if not pps_active and can_pps and tcpm_dir and time.monotonic() >= pps_backoff_until:
+                # Switch tcpm to PPS and wait for [PD_PPS] before reading PPS voltage/current limits
+                if write_val(tcpm_dir / "online", 2) and wait_for_pps_contract(tcpm_dir):
                     min_mv = (read_int(tcpm_dir / "voltage_min", 5000000) or 5000000) // 1000
                     max_mv = (read_int(tcpm_dir / "voltage_max", 11000000) or 11000000) // 1000
                     max_ma = min((read_int(tcpm_dir / "current_max", 3000000) or 3000000) // 1000, 3300)
@@ -230,14 +262,23 @@ def run_daemon() -> int:
                     target_mv = max(min(init_mv, max_mv, 10200), min_mv, 6600)
                     write_val(tcpm_dir / "voltage_now", target_mv * 1000)
                     write_val(tcpm_dir / "current_now", max_ma * 1000)
-                    time.sleep(0.3)
-                    # Hand system rails to USBIN bypass while charge pump drives cell
-                    write_val(PM8150B_DIR / "input_suspend", 2)
-                    if write_val(BQ_DIR / "online", 1):
-                        pps_active = True
+                    time.sleep(0.4)
+                    vbus_uv = read_int(BQ_DIR / "voltage_now", 0) or 0
+                    if vbus_uv >= max(6200000, 2 * vbat_uv - 200000):
+                        write_val(PM8150B_DIR / "input_suspend", 2)
+                        if write_val(BQ_DIR / "online", 1):
+                            pps_active = True
+                            print(f"PPS charge pump started ({target_mv} mV, {max_ma} mA)", flush=True)
+                        else:
+                            stop_pps_pump(tcpm_dir)
+                            write_val(PM8150B_DIR / "input_suspend", 0)
+                            pps_backoff_until = time.monotonic() + 60.0
                     else:
                         stop_pps_pump(tcpm_dir)
-                        write_val(PM8150B_DIR / "input_suspend", 0)
+                        pps_backoff_until = time.monotonic() + 60.0
+                else:
+                    stop_pps_pump(tcpm_dir)
+                    pps_backoff_until = time.monotonic() + 60.0
             elif pps_active:
                 bq_on = read_int(BQ_DIR / "online", 0) or 0
                 bq_vbat = read_int(BQ_DIR / "constant_charge_voltage", vbat_uv) or vbat_uv
@@ -254,6 +295,7 @@ def run_daemon() -> int:
                     if not (limit > 0 and cap >= limit):
                         write_val(PM8150B_DIR / "input_suspend", 0)
                     pps_active = False
+                    print(f"PPS charge pump stopped (cap={cap}%, vbat={bq_vbat/1e6:.3f}V, tdie={bq_tdie:.1f}C)", flush=True)
                 elif tcpm_dir:
                     min_mv = (read_int(tcpm_dir / "voltage_min", 5000000) or 5000000) // 1000
                     max_mv = (read_int(tcpm_dir / "voltage_max", 11000000) or 11000000) // 1000
@@ -289,12 +331,17 @@ def main() -> int:
         return 1
 
     if cmd == "bypass" and len(sys.argv) >= 3:
+        cfg = load_config()
         arg = sys.argv[2].lower()
         if arg in ("on", "1", "true"):
+            cfg["bypass"] = 1
+            save_config(cfg)
             ok = set_bypass(True)
             print("Bypass charging enabled (powered directly from USB-C)." if ok else "Failed to enable bypass.")
             return 0 if ok else 1
         if arg in ("off", "0", "false"):
+            cfg["bypass"] = 0
+            save_config(cfg)
             ok = set_bypass(False)
             print("Normal charging resumed." if ok else "Failed to disable bypass.")
             return 0 if ok else 1

@@ -1,0 +1,169 @@
+#!/bin/sh
+# Sync Linux cfg80211 Wi-Fi regulatory domain from the configured system timezone
+# using /usr/share/zoneinfo/zone1970.tab (with /usr/share/zoneinfo/zone.tab fallback).
+# Supports optional REGDOMAIN=/COUNTRY= override in /etc/pipa/wifi-regdom.conf or /etc/default/crda.
+set -eu
+
+PATH="/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
+
+ZONE1970_TAB="/usr/share/zoneinfo/zone1970.tab"
+ZONE_TAB="/usr/share/zoneinfo/zone.tab"
+
+DRY_RUN=0
+EXPLICIT_TZ=""
+
+usage() {
+    cat <<'EOF'
+Usage: pipa-wifi-regdom [--print|--dry-run] [--tz ZONE]
+Sync Wi-Fi regulatory domain from system timezone via zone1970.tab.
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --print|--dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --tz)
+            [ "$#" -ge 2 ] || { echo "pipa-wifi-regdom: --tz requires an argument" >&2; exit 2; }
+            EXPLICIT_TZ="$2"
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "pipa-wifi-regdom: unknown option: $1" >&2
+            exit 2
+            ;;
+    esac
+done
+
+is_valid_cc() {
+    case "${1:-}" in
+        00|ZZ|XX) return 1 ;;
+        [A-Z][A-Z]) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+read_override_cc() {
+    local cfg val
+    for cfg in /etc/pipa/wifi-regdom.conf /etc/default/crda; do
+        [ -r "$cfg" ] || continue
+        val="$(awk -F= '
+            /^[[:space:]]*(REGDOMAIN|COUNTRY)[[:space:]]*=/ {
+                v = $2
+                sub(/#.*/, "", v)
+                gsub(/^[[:space:]"\x27]+|[[:space:]"\x27\r]+$/, "", v)
+                if (v != "") { print toupper(v); exit }
+            }
+        ' "$cfg" 2>/dev/null || true)"
+        if is_valid_cc "$val"; then
+            printf '%s\n' "$val"
+            return 0
+        fi
+    done
+    return 1
+}
+
+strip_zoneinfo_prefix() {
+    case "${1:-}" in
+        *zoneinfo/*) printf '%s\n' "${1##*zoneinfo/}" ;;
+        *) printf '%s\n' "${1:-}" ;;
+    esac
+}
+
+lookup_tz_cc() {
+    local tz="${1:-}" cc="" tab
+    case "$tz" in
+        ""|UTC|Universal|Zulu|GMT|GMT+0|GMT-0|GMT0|Factory|posixrules|localtime|Etc/*|posix/*|right/*)
+            return 1
+            ;;
+    esac
+
+    for tab in "$ZONE1970_TAB" "$ZONE_TAB"; do
+        [ -r "$tab" ] || continue
+        cc="$(awk -F '\t' -v tz="$tz" '
+            !/^#/ && NF >= 3 && $3 == tz {
+                split($1, a, ",")
+                print a[1]
+                exit
+            }
+        ' "$tab" 2>/dev/null || true)"
+        if is_valid_cc "$cc"; then
+            printf '%s\n' "$cc"
+            return 0
+        fi
+    done
+    return 1
+}
+
+resolve_country() {
+    local cc link_raw tz_file link_canon cand
+
+    if [ -n "$EXPLICIT_TZ" ]; then
+        lookup_tz_cc "$EXPLICIT_TZ" && return 0
+        return 1
+    fi
+
+    if cc="$(read_override_cc 2>/dev/null)"; then
+        printf '%s\n' "$cc"
+        return 0
+    fi
+
+    link_raw="$(readlink /etc/localtime 2>/dev/null || true)"
+    link_raw="$(strip_zoneinfo_prefix "$link_raw")"
+
+    tz_file=""
+    if [ -r /etc/timezone ]; then
+        tz_file="$(awk '
+            !/^[[:space:]]*#/ && NF > 0 {
+                gsub(/^[[:space:]]+|[[:space:]\r]+$/, "", $0)
+                print $0
+                exit
+            }
+        ' /etc/timezone 2>/dev/null || true)"
+    fi
+
+    link_canon="$(readlink -f /etc/localtime 2>/dev/null || true)"
+    link_canon="$(strip_zoneinfo_prefix "$link_canon")"
+
+    for cand in "$link_raw" "$tz_file" "$link_canon"; do
+        [ -n "$cand" ] || continue
+        if cc="$(lookup_tz_cc "$cand" 2>/dev/null)"; then
+            printf '%s\n' "$cc"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+TARGET_CC="$(resolve_country 2>/dev/null || true)"
+if [ -z "$TARGET_CC" ]; then
+    exit 0
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    printf '%s\n' "$TARGET_CC"
+    exit 0
+fi
+
+command -v iw >/dev/null 2>&1 || exit 0
+
+CUR_REG="$(iw reg get 2>/dev/null || true)"
+[ -n "$CUR_REG" ] || exit 0
+
+CUR_CC="$(printf '%s\n' "$CUR_REG" | awk '
+    /^global$/ { g=1; next }
+    g && /^country / { sub(/:/, "", $2); print $2; exit }
+')"
+
+if [ "$CUR_CC" = "$TARGET_CC" ]; then
+    exit 0
+fi
+
+iw reg set "$TARGET_CC" >/dev/null 2>&1 || true

@@ -630,8 +630,10 @@ class PipaControlsToggle extends QuickMenuToggle {
             : Math.max(2, this._settings.get_int('poll-interval-seconds'));
 
         this._pollTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, interval, () => {
-            if (this._destroyed)
+            if (this._destroyed) {
+                this._pollTimerId = null;
                 return GLib.SOURCE_REMOVE;
+            }
             this._refreshTelemetry();
             return GLib.SOURCE_CONTINUE;
         });
@@ -1282,8 +1284,10 @@ class PipaNetSpeedButton extends PanelMenu.Button {
 
         this._update();
         this._timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
-            if (this._destroyed)
+            if (this._destroyed) {
+                this._timerId = null;
                 return GLib.SOURCE_REMOVE;
+            }
             this._update();
             return GLib.SOURCE_CONTINUE;
         });

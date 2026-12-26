@@ -1,0 +1,2 @@
+# Xiaomi Pad 6 (pipa): sync cfg80211 regulatory domain from system timezone when wiphy registers
+ACTION=="add", SUBSYSTEM=="ieee80211", TEST=="/usr/local/bin/pipa-wifi-regdom", RUN+="/usr/local/bin/pipa-wifi-regdom"

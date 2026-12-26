@@ -27,8 +27,11 @@ USER_SLICE = os.path.join(CGROUP_ROOT, "user.slice")
 TUNED_DIR = "/etc/tuned"
 TUNED_ACTIVE_PROFILE = os.path.join(TUNED_DIR, "active_profile")
 
-# 799/1024 (~78%) clears cpu4..6 capacity (777) so active UI frames boost cleanly.
-DEFAULT_INTERACTIVE_UCLAMP = 799
+# Clamp compositor (GNOME Shell) at 799 (smooth 120 Hz frames), interactive apps
+# at 640 (fits inside A77 capacity 777 without slamming Prime cpu7 to 3.19 GHz),
+# and leave background session.slice daemons unclamped (0).
+DEFAULT_INTERACTIVE_UCLAMP = 640
+SHELL_COMPOSITOR_UCLAMP = 799
 LOW_POWER_PROFILES = {"powersave", "low-power", "battery-saver"}
 
 # Linux aarch64 syscall numbers & sched_setattr flags
@@ -86,7 +89,7 @@ def set_thread_uclamp_min(tid, uclamp_min):
     return rc == 0
 
 
-def set_process_uclamp_min(pid, uclamp_min):
+def set_process_uclamp_min(pid, uclamp_min, applied_tids=None):
     task_dir = f"/proc/{pid}/task"
     try:
         tids = os.listdir(task_dir)
@@ -94,7 +97,11 @@ def set_process_uclamp_min(pid, uclamp_min):
         return
     for tid_str in tids:
         try:
-            set_thread_uclamp_min(int(tid_str), uclamp_min)
+            tid = int(tid_str)
+            if applied_tids is not None and applied_tids.get(tid) == uclamp_min:
+                continue
+            if set_thread_uclamp_min(tid, uclamp_min) and applied_tids is not None:
+                applied_tids[tid] = uclamp_min
         except ValueError:
             continue
 
@@ -132,6 +139,16 @@ def is_interactive_cgroup(path):
     return len(parts) >= 3 and parse_human_user_slice(parts[0]) and parts[2] in ("app.slice", "session.slice")
 
 
+def target_for_cgroup(cgroup_dir, base_target):
+    if base_target <= 0:
+        return 0
+    if "org.gnome.Shell" in cgroup_dir or "mutter" in cgroup_dir:
+        return SHELL_COMPOSITOR_UCLAMP
+    if f"{os.sep}app.slice" in cgroup_dir:
+        return base_target
+    return 0
+
+
 class UclampDaemon:
     def __init__(self):
         self.fd = libc.inotify_init1(IN_CLOEXEC)
@@ -143,6 +160,7 @@ class UclampDaemon:
         self.event_wds = {}  # wd -> cgroup_dir for cgroup.events watches
         self.tuned_wd = -1
         self.current_target = get_target_uclamp()
+        self.applied_tids = {}  # tid -> uclamp_min
         self.pending_scans = {}  # cgroup_dir -> list of target monotonic deadlines
 
     def close(self):
@@ -179,11 +197,12 @@ class UclampDaemon:
         raw = read_text(procs_file)
         if not raw:
             return 0
+        eff_target = target_for_cgroup(cgroup_dir, target)
         count = 0
         for line in raw.splitlines():
             line = line.strip()
             if line.isdigit():
-                set_process_uclamp_min(int(line), target)
+                set_process_uclamp_min(int(line), eff_target, self.applied_tids)
                 count += 1
         return count
 
@@ -215,12 +234,16 @@ class UclampDaemon:
 
     def sync_all(self):
         self.current_target = get_target_uclamp()
+        if len(self.applied_tids) > 4096:
+            self.applied_tids = {
+                tid: val for tid, val in self.applied_tids.items() if os.path.exists(f"/proc/{tid}")
+            }
         if os.path.isdir(USER_SLICE):
             self.scan_tree(USER_SLICE, self.current_target)
 
     def process_pending(self):
         if not self.pending_scans:
-            return 5.0
+            return 30.0
         now = time.monotonic()
         next_deadline = None
         for cg_dir in list(self.pending_scans.keys()):
@@ -240,8 +263,8 @@ class UclampDaemon:
             else:
                 self.pending_scans.pop(cg_dir, None)
         if next_deadline is None:
-            return 5.0
-        return max(0.01, min(5.0, next_deadline - now))
+            return 30.0
+        return max(0.01, min(30.0, next_deadline - now))
 
     def run(self):
         if os.path.isdir(TUNED_DIR):

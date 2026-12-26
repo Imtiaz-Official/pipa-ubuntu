@@ -82,6 +82,8 @@ let layouts;
 let currentMonitorId = 0;
 let extract_dir = GLib.get_user_cache_dir() + "/gjs-osk";
 
+const textDecoder = new TextDecoder();
+
 function normalizeCustomLayouts(rawValue) {
     try {
         const parsed = JSON.parse(rawValue || "[]");
@@ -254,7 +256,7 @@ export default class GjsOskExtension extends Extension {
 
         let [okL, contentsL] = GLib.file_get_contents(this.path + '/physicalLayouts.json');
         if (okL) {
-            layouts = JSON.parse(contentsL);
+            layouts = JSON.parse(textDecoder.decode(contentsL));
         }
 
         let rawCustomLayouts = this.settings.get_string("custom-layout") || "[]";
@@ -270,7 +272,10 @@ export default class GjsOskExtension extends Extension {
             }
         }
 
+        this.waitRefresh = null;
+
         let refresh = () => {
+            this.waitRefresh = null;
             (async () => {
                 // [insert handwriting 2]
                 let rawCustomLayouts = this.settings.get_string("custom-layout") || "[]";
@@ -293,7 +298,7 @@ export default class GjsOskExtension extends Extension {
                 let currentMonitorMap = {};
                 let monitors = Main.layoutManager.monitors;
                 if (Main.layoutManager.primaryMonitor == null) {
-                    this.waitRefresh = setTimeout(refresh, 1000)
+                    this.waitRefresh = setTimeout(refresh, 1000);
                     return;
                 }
                 for (var i of currentMonitors) {
@@ -437,7 +442,7 @@ export default class GjsOskExtension extends Extension {
                         throw new Error(`Failed to read keycodes from ${keycodesPath}`);
                     }
 
-                    keycodes = JSON.parse(contents);
+                    keycodes = JSON.parse(textDecoder.decode(contents));
 
                     if (this.Keyboard) {
                         this.Keyboard.destroy();
@@ -571,10 +576,18 @@ export default class GjsOskExtension extends Extension {
     }
 
     disable() {
+        if (this.waitRefresh !== null) {
+            clearTimeout(this.waitRefresh);
+            this.waitRefresh = null;
+        }
         this.gnomeKeyboardSettings.disconnect(this.isGnomeKeyboardEnabledHandler)
         this.gnomeKeyboardSettings.set_boolean('screen-keyboard-enabled', this.isGnomeKeyboardEnabled);
 
-        this._quick_settings_indicator.quickSettingsItems.forEach(item => item.destroy());
+        this._quick_settings_indicator.quickSettingsItems.forEach(item => {
+            if (item === this._toggle)
+                this._toggle = null;
+            item.destroy();
+        });
         this._quick_settings_indicator.destroy();
         this._quick_settings_indicator = null;
 
@@ -663,6 +676,10 @@ class Keyboard extends Dialog {
         this.alt = false;
         this.opened = false;
         this.state = State.CLOSED;
+        this.stateTimeout = null;
+        this.keyTimeout = null;
+        this.keyTimeoutFunc = null;
+        this.textboxChecker = null;
         this.delta = [];
         this.monitorChecker = global.backend.get_monitor_manager().connect('monitors-changed', () => {
             if (Main.layoutManager.monitors.length > 0) {
@@ -956,6 +973,7 @@ class Keyboard extends Dialog {
                         this.stateTimeout = null;
                     }
                     this.stateTimeout = setTimeout(() => {
+                        this.stateTimeout = null;
                         this.state = State.OPENED
                     }, 500);
                 }
@@ -998,6 +1016,7 @@ class Keyboard extends Dialog {
                     this.stateTimeout = null;
                 }
                 this.stateTimeout = setTimeout(() => {
+                    this.stateTimeout = null;
                     this.state = State.CLOSED
                 }, 500);
             },
@@ -1470,6 +1489,11 @@ class Keyboard extends Dialog {
         }
 
         this.keys.forEach(item => {
+            item.button_pressed = null;
+            item.button_repeat = null;
+            item.tap_pressed = null;
+            item.tap_repeat = null;
+            item.space_motion_handler = null;
             item.set_style("font-size: " + this.settings.get_int("font-size-px") + "px; border-radius: " + (this.settings.get_boolean("round-key-corners") ? (this.settings.get_int("border-spacing-px") + 5) + "px" : "0") + "; background-size: " + this.settings.get_int("font-size-px") + "px; font-weight: " + (this.settings.get_boolean("font-bold") ? "bold" : "normal") + "; border: " + this.settings.get_int("border-spacing-px") + "px solid transparent;");
             if (this.lightOrDark()) {
                 item.add_style_class_name("inverted");
@@ -1512,6 +1536,7 @@ class Keyboard extends Dialog {
                 if ((this.settings.get_boolean('enable-key-repeat') && item.char != null) ||
                     ["delete_btn", "backspace_btn", "up_btn", "down_btn", "left_btn", "right_btn"].some(e => item.has_style_class_name(e))) {
                     item.button_pressed = setTimeout(() => {
+                        item.button_pressed = null;
                         const oldModBtns = this.modBtns
                         item.button_repeat = setInterval(() => {
                             if (this.settings.get_boolean("play-sound")) {
@@ -1531,6 +1556,7 @@ class Keyboard extends Dialog {
                     }, 750);
                 } else if (item.has_style_class_name("space_btn")) {
                     item.button_pressed = setTimeout(() => {
+                        item.button_pressed = null;
                         let lastPos = (item.get_transformed_position()[0] + item.get_transformed_size()[0] / 2)
                         if (evType == "mouse") {
                             item.space_motion_handler = item.connect("motion_event", (actor, event) => {
@@ -1563,6 +1589,7 @@ class Keyboard extends Dialog {
                 } else {
                     item.key_pressed = true;
                     item.button_pressed = setTimeout(() => {
+                        item.button_pressed = null;
                         releaseEv()
                     }, 1000);
                 }
@@ -1665,6 +1692,8 @@ class Keyboard extends Dialog {
                 this.keyTimeoutFunc = null;
             }
             this.keyTimeoutFunc = () => {
+                this.keyTimeout = null;
+                this.keyTimeoutFunc = null;
                 const currKeys = keys
                 for (var j = currKeys.length - 1; j >= 0; j--) {
                     this.inputDevice.notify_key(event_time, currKeys[j], Clutter.KeyState.RELEASED);

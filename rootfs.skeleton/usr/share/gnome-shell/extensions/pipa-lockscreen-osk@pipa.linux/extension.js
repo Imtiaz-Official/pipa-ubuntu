@@ -53,7 +53,11 @@ export default class PipaLockscreenOskExtension extends Extension {
         Main.sessionMode.connectObject('updated', () => this._onStateChanged(), this);
         Main.keyboard?.connectObject('visibility-changed', () => this._onStateChanged(), this);
         Main.layoutManager.keyboardBox?.connectObject('notify::height', () => this._queueUpdate(), this);
-        Main.layoutManager.connectObject('monitors-changed', () => this._queueUpdate(), this);
+        Main.layoutManager.connectObject(
+            'monitors-changed', () => this._queueUpdate(),
+            'startup-complete', () => this._onStateChanged(),
+            this
+        );
 
         if (Main.screenShield) {
             Main.screenShield.connectObject(
@@ -90,8 +94,10 @@ export default class PipaLockscreenOskExtension extends Extension {
         }
         this._trackedActors.clear();
 
-        for (const dialog of this._trackedDialogs)
+        for (const dialog of this._trackedDialogs) {
+            dialog.disconnectObject(this);
             dialog.remove_style_class_name('pipa-compact-auth');
+        }
         this._trackedDialogs.clear();
 
         this._injectionManager.clear();
@@ -175,7 +181,7 @@ export default class PipaLockscreenOskExtension extends Extension {
 
         if (!this._trackedDialogs.has(dialog)) {
             this._trackedDialogs.add(dialog);
-            dialog.connect('destroy', () => this._trackedDialogs.delete(dialog));
+            dialog.connectObject('destroy', () => this._trackedDialogs.delete(dialog), this);
         }
         dialog.add_style_class_name('pipa-compact-auth');
 

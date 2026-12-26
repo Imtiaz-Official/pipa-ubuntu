@@ -379,7 +379,7 @@ export default class GjsOskPreferences extends ExtensionPreferences {
         let layouts;
         let [okL, contentsL] = GLib.file_get_contents(this.path + '/physicalLayouts.json');
         if (okL) {
-            layouts = JSON.parse(contentsL);
+            layouts = JSON.parse(new TextDecoder().decode(contentsL));
         }
 
         function normalizeCustomLayouts(rawValue) {
