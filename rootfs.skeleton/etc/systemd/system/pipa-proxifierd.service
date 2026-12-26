@@ -1,0 +1,14 @@
+[Unit]
+Description=Proxifier System-Wide Transparent Proxy & Rule Routing Daemon
+After=network-online.target systemd-resolved.service
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/pipa-proxifierd
+ExecStopPost=-/usr/sbin/nft delete table inet pipa_proxifier
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

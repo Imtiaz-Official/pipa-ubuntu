@@ -540,6 +540,7 @@ make_image() {
         pipa-charge.service \
         pipa-uclampd.service \
         pipa-sensor-sync.service \
+        pipa-proxifierd.service \
         pipa-ota-update.timer; do
         chroot "$image_mnt" systemctl enable "$svc" || true
     done

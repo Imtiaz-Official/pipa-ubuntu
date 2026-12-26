@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Proxifier
+Comment=System-wide SOCKS5, SOCKS4a, HTTP CONNECT, and Per-App Proxy Router
+Exec=/usr/local/bin/proxifier
+Icon=pipa-proxifier
+Terminal=false
+Type=Application
+Categories=Network;System;Settings;
+StartupNotify=true
+Keywords=proxy;socks5;http;network;routing;proxifier;
