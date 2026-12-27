@@ -7,6 +7,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import Meta from 'gi://Meta';
 import St from 'gi://St';
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -1430,8 +1431,109 @@ class PipaControlsIndicator extends SystemIndicator {
     }
 });
 
+class TabletCursorGuard {
+    constructor() {
+        this._seat = null;
+        this._tracker = null;
+        this._inhibited = false;
+        this._penActive = false;
+        this._syncIdleId = null;
+
+        try {
+            this._seat = global.stage.context.get_backend().get_default_seat()
+                ?? Clutter.get_default_backend().get_default_seat();
+            this._tracker = global.backend?.get_cursor_tracker?.() ?? null;
+        } catch {
+            return;
+        }
+        if (!this._seat || !this._tracker)
+            return;
+
+        this._seat.connectObject(
+            'notify::touch-mode', () => this._scheduleSync(),
+            'device-added', () => this._scheduleSync(),
+            'device-removed', () => this._scheduleSync(),
+            this
+        );
+        global.stage.connectObject(
+            'captured-event', (_stage, event) => {
+                const et = event.type();
+                if (et === Clutter.EventType.PROXIMITY_IN) {
+                    this._penActive = true;
+                    this._sync();
+                } else if (et === Clutter.EventType.PROXIMITY_OUT) {
+                    this._penActive = false;
+                    this._scheduleSync();
+                }
+                return Clutter.EVENT_PROPAGATE;
+            },
+            this
+        );
+        Main.screenShield?.connectObject('active-changed', () => this._scheduleSync(), this);
+        this._sync();
+    }
+
+    _hasPhysicalPointer() {
+        try {
+            for (const dev of this._seat.list_devices()) {
+                const dtype = dev.get_device_type();
+                if (dtype !== Clutter.InputDeviceType.POINTER_DEVICE &&
+                    dtype !== Clutter.InputDeviceType.TOUCHPAD_DEVICE)
+                    continue;
+                const node = dev.get_device_node?.() ?? '';
+                const name = dev.get_device_name?.() ?? '';
+                if (node.startsWith('/dev/input/') && !/virtual|xtest/i.test(name))
+                    return true;
+            }
+        } catch {
+            return false;
+        }
+        return false;
+    }
+
+    _scheduleSync() {
+        if (this._syncIdleId)
+            return;
+        this._syncIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._syncIdleId = null;
+            this._sync();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _sync() {
+        if (!this._tracker || !this._seat)
+            return;
+        const shouldHide = !this._penActive && (this._seat.get_touch_mode() || !this._hasPhysicalPointer());
+        if (shouldHide && !this._inhibited) {
+            this._tracker.inhibit_cursor_visibility();
+            this._inhibited = true;
+        } else if (!shouldHide && this._inhibited) {
+            this._tracker.uninhibit_cursor_visibility();
+            this._inhibited = false;
+        }
+    }
+
+    destroy() {
+        if (this._syncIdleId) {
+            GLib.Source.remove(this._syncIdleId);
+            this._syncIdleId = null;
+        }
+        this._seat?.disconnectObject(this);
+        global.stage?.disconnectObject(this);
+        Main.screenShield?.disconnectObject(this);
+        if (this._inhibited && this._tracker) {
+            this._tracker.uninhibit_cursor_visibility();
+            this._inhibited = false;
+        }
+        this._tracker = null;
+        this._seat = null;
+    }
+}
+
 export default class PipaControlsExtension extends Extension {
     enable() {
+        this._cursorGuard = new TabletCursorGuard();
         this._indicator = new PipaControlsIndicator(this);
         Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
 
@@ -1448,6 +1550,10 @@ export default class PipaControlsExtension extends Extension {
     }
 
     disable() {
+        if (this._cursorGuard) {
+            this._cursorGuard.destroy();
+            this._cursorGuard = null;
+        }
         if (this._netSpeed) {
             this._netSpeed.destroy();
             this._netSpeed = null;
