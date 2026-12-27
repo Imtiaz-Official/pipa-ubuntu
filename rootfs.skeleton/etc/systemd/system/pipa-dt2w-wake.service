@@ -1,0 +1,12 @@
+[Unit]
+Description=Forward Pipa Novatek DT2W KEY_WAKEUP via uinput key device
+After=systemd-udev-settle.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/pipa-dt2w-wake
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

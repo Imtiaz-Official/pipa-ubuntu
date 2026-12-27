@@ -4,11 +4,21 @@
  */
 
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 
+import * as LoginManager from 'resource:///org/gnome/shell/misc/loginManager.js';
 import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {Keyboard, KEYBOARD_ANIMATION_TIME} from 'resource:///org/gnome/shell/ui/keyboard.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as ShellDBus from 'resource:///org/gnome/shell/ui/shellDBus.js';
+import {UnlockDialog} from 'resource:///org/gnome/shell/ui/unlockDialog.js';
+
+const DISPLAY_CONFIG_BUS = 'org.gnome.Mutter.DisplayConfig';
+const DISPLAY_CONFIG_PATH = '/org/gnome/Mutter/DisplayConfig';
+const DPMS_WAKE_GRACE_US = 1_000_000;
+const RESUME_WAKE_GRACE_US = 3_000_000;
 
 export default class PipaLockscreenOskExtension extends Extension {
     enable() {
@@ -16,8 +26,106 @@ export default class PipaLockscreenOskExtension extends Extension {
         this._trackedActors = new Map();
         this._trackedDialogs = new Set();
         this._relayoutIdleId = 0;
+        this._powerActions = new Set();
+        this._powerSaveMode = 0;
+        this._wakeGraceUntilUs = 0;
+        this._cancellable = new Gio.Cancellable();
+        this._displayConfigProxy = null;
 
         const ext = this;
+        this._monitorManager = global.backend?.get_monitor_manager?.() ?? null;
+        this._monitorManager?.connectObject(
+            'power-save-mode-changed',
+            () => this._refreshPowerSaveMode(),
+            this
+        );
+
+        this._loginManager = LoginManager.getLoginManager();
+        this._loginManager?.connectObject(
+            'prepare-for-sleep',
+            (_mgr, aboutToSuspend) => {
+                if (!aboutToSuspend)
+                    this._extendWakeGrace(RESUME_WAKE_GRACE_US);
+            },
+            this
+        );
+
+        Gio.DBusProxy.new_for_bus(
+            Gio.BusType.SESSION,
+            Gio.DBusProxyFlags.NONE,
+            null,
+            DISPLAY_CONFIG_BUS,
+            DISPLAY_CONFIG_PATH,
+            DISPLAY_CONFIG_BUS,
+            this._cancellable,
+            (_obj, res) => {
+                try {
+                    const proxy = Gio.DBusProxy.new_for_bus_finish(res);
+                    if (!this._cancellable || this._cancellable.is_cancelled())
+                        return;
+                    this._displayConfigProxy = proxy;
+                    proxy.connectObject('g-properties-changed', (_p, changed) => {
+                        const val = changed.lookup_value('PowerSaveMode', null);
+                        if (val)
+                            this._onPowerSaveMode(val.deepUnpack());
+                    }, this);
+                    const initial = proxy.get_cached_property('PowerSaveMode');
+                    if (initial)
+                        this._onPowerSaveMode(initial.deepUnpack());
+                } catch {
+                    // DisplayConfig proxy may be unavailable during early teardown
+                }
+            }
+        );
+
+        this._injectionManager.overrideMethod(
+            ShellDBus.GnomeShell.prototype,
+            '_grabAcceleratorForSender',
+            original => function (accelerator, modeFlags, grabFlags, sender) {
+                const action = original.call(this, accelerator, modeFlags, grabFlags, sender);
+                if (action !== Meta.KeyBindingAction.NONE && accelerator === 'XF86PowerOff')
+                    ext._powerActions?.add(action);
+                return action;
+            }
+        );
+
+        this._injectionManager.overrideMethod(
+            ShellDBus.GnomeShell.prototype,
+            '_ungrabAccelerator',
+            original => function (action) {
+                const ok = original.call(this, action);
+                if (ok)
+                    ext._powerActions?.delete(action);
+                return ok;
+            }
+        );
+
+        this._injectionManager.overrideMethod(
+            ShellDBus.GnomeShell.prototype,
+            '_emitAcceleratorSignal',
+            original => function (signal, action, device, timestamp) {
+                const isPowerKey =
+                    ext._powerActions?.has(action) ||
+                    device?.get_device_name?.() === 'pm8941_pwrkey';
+                if (isPowerKey && ext._shouldSuppressPowerAction()) {
+                    ext._ensureScreenAwake();
+                    return;
+                }
+                return original.call(this, signal, action, device, timestamp);
+            }
+        );
+
+        this._injectionManager.overrideMethod(
+            UnlockDialog.prototype,
+            'vfunc_key_press_event',
+            original => function (event) {
+                const keyval = event.get_key_symbol();
+                if (keyval === Clutter.KEY_WakeUp || keyval === Clutter.KEY_PowerOff)
+                    return Clutter.EVENT_PROPAGATE;
+                return original.call(this, event);
+            }
+        );
+
         this._injectionManager.overrideMethod(Keyboard.prototype, '_relayout', original => {
             return function () {
                 const isLockOrLogin = ext._isLockOrLoginMode();
@@ -79,6 +187,19 @@ export default class PipaLockscreenOskExtension extends Extension {
             this._relayoutIdleId = 0;
         }
 
+        if (this._cancellable) {
+            this._cancellable.cancel();
+            this._cancellable = null;
+        }
+        this._displayConfigProxy?.disconnectObject(this);
+        this._displayConfigProxy = null;
+        this._monitorManager?.disconnectObject(this);
+        this._monitorManager = null;
+        this._loginManager?.disconnectObject(this);
+        this._loginManager = null;
+        this._powerActions?.clear();
+        this._powerActions = null;
+
         Main.sessionMode.disconnectObject(this);
         Main.keyboard?.disconnectObject(this);
         Main.layoutManager.keyboardBox?.disconnectObject(this);
@@ -116,6 +237,75 @@ export default class PipaLockscreenOskExtension extends Extension {
     _isLockOrLoginMode() {
         const mode = Main.sessionMode.currentMode;
         return mode === 'gdm' || mode === 'unlock-dialog';
+    }
+
+    _onPowerSaveMode(mode) {
+        const prev = this._powerSaveMode;
+        this._powerSaveMode = mode;
+        if (prev !== 0 && mode === 0)
+            this._extendWakeGrace(DPMS_WAKE_GRACE_US);
+    }
+
+    _extendWakeGrace(graceUs) {
+        this._wakeGraceUntilUs = Math.max(
+            this._wakeGraceUntilUs,
+            GLib.get_monotonic_time() + graceUs
+        );
+    }
+
+    _refreshPowerSaveMode() {
+        const conn = this._displayConfigProxy?.g_connection ?? Gio.DBus.session;
+        conn.call(
+            DISPLAY_CONFIG_BUS,
+            DISPLAY_CONFIG_PATH,
+            'org.freedesktop.DBus.Properties',
+            'Get',
+            new GLib.Variant('(ss)', [DISPLAY_CONFIG_BUS, 'PowerSaveMode']),
+            new GLib.VariantType('(v)'),
+            Gio.DBusCallFlags.NONE,
+            1000,
+            this._cancellable,
+            (dbusConn, res) => {
+                try {
+                    const [val] = dbusConn.call_finish(res).deepUnpack();
+                    this._onPowerSaveMode(val.deepUnpack());
+                } catch {
+                    // Ignore transient or cancelled DBus reads
+                }
+            }
+        );
+    }
+
+    _shouldSuppressPowerAction() {
+        return this._powerSaveMode !== 0 ||
+            GLib.get_monotonic_time() < this._wakeGraceUntilUs;
+    }
+
+    _ensureScreenAwake() {
+        if (this._powerSaveMode !== 0) {
+            this._extendWakeGrace(DPMS_WAKE_GRACE_US);
+            Gio.DBus.session.call(
+                DISPLAY_CONFIG_BUS,
+                DISPLAY_CONFIG_PATH,
+                'org.freedesktop.DBus.Properties',
+                'Set',
+                new GLib.Variant('(ssv)', [
+                    DISPLAY_CONFIG_BUS,
+                    'PowerSaveMode',
+                    GLib.Variant.new_int32(0),
+                ]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                -1,
+                null,
+                null
+            );
+        }
+        try {
+            Main.screenShield?._wakeUpScreen?.();
+        } catch {
+            // Ignore if ScreenShield is unavailable
+        }
     }
 
     _onStateChanged() {

@@ -538,6 +538,7 @@ make_image() {
         serial-getty@ttyGS0.service \
         pipa-firstboot.service \
         pipa-charge.service \
+        pipa-dt2w-wake.service \
         pipa-uclampd.service \
         pipa-sensor-sync.service \
         pipa-proxifierd.service \

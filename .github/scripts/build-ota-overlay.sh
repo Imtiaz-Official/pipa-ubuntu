@@ -45,6 +45,7 @@ for rel in \
   "etc/chrony/sources.d" \
   "etc/NetworkManager/conf.d" \
   "etc/NetworkManager/dispatcher.d" \
+  "etc/ssh/sshd_config.d" \
   "etc/default/zramswap" \
   "etc/pipa"; do
   copy_tree "$rel"
