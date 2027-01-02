@@ -17,7 +17,7 @@ ubuntu_ver="${UBUNTU_VERSION:-26.04}"
 ubuntu_codename="${UBUNTU_CODENAME:-resolute}"
 ubuntu_mirror="${UBUNTU_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}"
 os_release="ubuntu-${ubuntu_ver}"
-release_type="${RELEASE_TYPE:-beta}"
+release_type="${RELEASE_TYPE:-}"
 
 get_de_name() {
     echo "### Flavor:"
@@ -60,9 +60,9 @@ next_revision() {
 }
 
 if [[ -n "$profile" ]]; then
-    base_name="pipa-${os_release}-${profile}-${date}-${release_type}"
+    base_name="pipa-${os_release}-${profile}-${date}${release_type:+-${release_type}}"
 else
-    base_name="pipa-${os_release}-tty-${date}-${release_type}"
+    base_name="pipa-${os_release}-tty-${date}${release_type:+-${release_type}}"
 fi
 image_revision="$(next_revision "$base_name")"
 image_name="${base_name}-${image_revision}"
